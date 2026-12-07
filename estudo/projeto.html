@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>O projeto · Arquiteto de IA em 14 dias</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="projeto" data-titulo="O projeto">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Referência · consulte durante os 14 dias</p>
+  <h1>O projeto: assistente-analitico-ia</h1>
+  <p class="dia-tema">Arquitetura final, estrutura do repositório, o que cada dia acrescenta, os contratos entre os módulos e o dataset.</p>
+</header>
+
+<section class="secao" id="visao">
+<h2>Visão</h2>
+<p>Você constrói <strong>um único sistema</strong> que cresce a cada dia: um assistente que responde perguntas de negócio em linguagem natural consultando o BigQuery com segurança, usa um glossário e o schema como contexto (RAG), investiga quedas de KPI com um agente, expõe suas ferramentas por MCP e roda na nuvem com avaliação contínua, monitoramento e documentação de arquitetura.</p>
+<p>Por que este projeto e não vários pequenos? Porque o trabalho de um arquiteto de IA está nas <em>interfaces</em> entre as camadas (dados, contexto, modelo, ferramentas, segurança, operação), e elas só aparecem quando as peças precisam funcionar juntas. Cada decisão do Dia 3 vai reaparecer, cobrando a conta, no Dia 10 ou no Dia 12.</p>
+<p>Ele também junta o que você já tem de diferencial: modelagem de dados, semântica de métricas, governança e BI. Um text-to-SQL só é bom quando a camada semântica por baixo dele é boa.</p>
+</section>
+
+<section class="secao" id="arquitetura">
+<h2>Arquitetura final</h2>
+<p>Os números entre parênteses indicam o dia em que cada peça nasce.</p>
+<div class="svg-diagrama">
+<svg viewBox="0 0 800 400" role="img" aria-label="Diagrama da arquitetura do assistente analítico" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, system-ui, sans-serif">
+  <defs>
+    <marker id="seta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" style="fill:var(--texto-suave)"/>
+    </marker>
+  </defs>
+  <!-- entradas -->
+  <rect x="20" y="20" width="180" height="52" rx="9" style="fill:var(--superficie-2);stroke:var(--borda);stroke-width:1.5"/>
+  <text x="110" y="42" text-anchor="middle" style="fill:var(--texto);font-size:13px;font-weight:700">Usuário</text>
+  <text x="110" y="60" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">navegador · Claude Code/Desktop</text>
+
+  <rect x="240" y="20" width="170" height="52" rx="9" style="fill:var(--acento-suave);stroke:var(--acento);stroke-width:1.5"/>
+  <text x="325" y="42" text-anchor="middle" style="fill:var(--texto);font-size:13px;font-weight:700">API FastAPI</text>
+  <text x="325" y="60" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">/interpretar /perguntar (2, 3) · deploy (12)</text>
+
+  <rect x="440" y="20" width="150" height="52" rx="9" style="fill:var(--acento-suave);stroke:var(--acento);stroke-width:1.5"/>
+  <text x="515" y="42" text-anchor="middle" style="fill:var(--texto);font-size:13px;font-weight:700">Servidor MCP</text>
+  <text x="515" y="60" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">mesmas ferramentas (9)</text>
+
+  <!-- núcleo -->
+  <rect x="240" y="112" width="350" height="72" rx="9" style="fill:var(--superficie);stroke:var(--acento);stroke-width:2"/>
+  <text x="415" y="136" text-anchor="middle" style="fill:var(--texto);font-size:13px;font-weight:700">Agente: loop de tool use</text>
+  <text x="415" y="154" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">SQL (3) · investigador (8) · limites e orçamento</text>
+  <text x="415" y="171" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">guardrails (10) · roteador de modelos (11)</text>
+
+  <rect x="640" y="112" width="140" height="72" rx="9" style="fill:var(--custo-suave);stroke:var(--custo);stroke-width:1.5"/>
+  <text x="710" y="136" text-anchor="middle" style="fill:var(--texto);font-size:13px;font-weight:700">LLM · Claude</text>
+  <text x="710" y="154" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">grande · médio · pequeno</text>
+  <text x="710" y="171" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">llm.py (1)</text>
+
+  <!-- registro -->
+  <rect x="240" y="222" width="350" height="48" rx="9" style="fill:var(--info-suave);stroke:var(--info);stroke-width:1.5"/>
+  <text x="415" y="243" text-anchor="middle" style="fill:var(--texto);font-size:13px;font-weight:700">Registro de ferramentas (ferramentas.py)</text>
+  <text x="415" y="260" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">SQL seguro · definições · anomalias · schema das tabelas</text>
+
+  <!-- backends -->
+  <rect x="150" y="312" width="160" height="56" rx="9" style="fill:var(--ok-suave);stroke:var(--ok);stroke-width:1.5"/>
+  <text x="230" y="334" text-anchor="middle" style="fill:var(--texto);font-size:13px;font-weight:700">BigQuery</text>
+  <text x="230" y="352" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">thelook_ecommerce (3)</text>
+
+  <rect x="335" y="312" width="160" height="56" rx="9" style="fill:var(--ok-suave);stroke:var(--ok);stroke-width:1.5"/>
+  <text x="415" y="334" text-anchor="middle" style="fill:var(--texto);font-size:13px;font-weight:700">Índice vetorial (RAG)</text>
+  <text x="415" y="352" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">glossário + schema (5, 6)</text>
+
+  <rect x="520" y="312" width="160" height="56" rx="9" style="fill:var(--ok-suave);stroke:var(--ok);stroke-width:1.5"/>
+  <text x="600" y="334" text-anchor="middle" style="fill:var(--texto);font-size:13px;font-weight:700">ML clássico</text>
+  <text x="600" y="352" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">anomalias (7)</text>
+
+  <!-- transversais -->
+  <rect x="640" y="222" width="140" height="48" rx="9" stroke-dasharray="5 4" style="fill:var(--aviso-suave);stroke:var(--aviso);stroke-width:1.5"/>
+  <text x="710" y="243" text-anchor="middle" style="fill:var(--texto);font-size:12px;font-weight:700">Tracing e custos (11)</text>
+  <text x="710" y="260" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">JSONL → CSV → BI</text>
+
+  <rect x="20" y="222" width="190" height="48" rx="9" stroke-dasharray="5 4" style="fill:var(--aviso-suave);stroke:var(--aviso);stroke-width:1.5"/>
+  <text x="115" y="243" text-anchor="middle" style="fill:var(--texto);font-size:12px;font-weight:700">Evals e CI (4, 6, 11)</text>
+  <text x="115" y="260" text-anchor="middle" style="fill:var(--texto-suave);font-size:11px">portão de qualidade a cada PR</text>
+
+  <!-- setas -->
+  <g style="stroke:var(--texto-suave);stroke-width:1.6;fill:none" marker-end="url(#seta)">
+    <path d="M200,46 L240,46" marker-end="url(#seta)"/>
+    <path d="M325,72 L325,112" marker-end="url(#seta)"/>
+    <path d="M110,72 L110,92 L515,92 L515,72" marker-end="url(#seta)"/>
+    <path d="M590,46 L615,46 L615,246 L590,246" marker-end="url(#seta)"/>
+    <path d="M415,184 L415,222" marker-end="url(#seta)"/>
+    <path d="M590,148 L640,148" marker-end="url(#seta)"/>
+    <path d="M640,160 L590,160" marker-end="url(#seta)"/>
+    <path d="M300,270 L240,312" marker-end="url(#seta)"/>
+    <path d="M415,270 L415,312" marker-end="url(#seta)"/>
+    <path d="M530,270 L580,312" marker-end="url(#seta)"/>
+  </g>
+</svg>
+</div>
+<p>Leia o desenho de cima para baixo. O usuário chega por duas portas (HTTP ou MCP). O agente conversa com o LLM e, quando precisa de dados, chama ferramentas do registro. As ferramentas são a única parte que toca nos sistemas de verdade (BigQuery, índice, modelo de anomalias). <strong>Tracing, avaliação e CI</strong> atravessam tudo: não são uma camada, são uma propriedade.</p>
+<aside class="callout info"><strong class="callout-titulo">Uma implementação, dois consumidores</strong>
+<p>O registro de ferramentas é a decisão arquitetural mais importante do projeto. A mesma função <code>executar_sql_seguro</code> atende o seu agente (Dia 3 e 8) e o servidor MCP (Dia 9). Segurança e testes ficam em um lugar só. Quando alguém propõe "uma versão do MCP separada", você já sabe a resposta.</p></aside>
+</section>
+
+<section class="secao" id="repositorio">
+<h2>Estrutura do repositório</h2>
+<p>Crie o repositório <strong>fora</strong> da pasta deste site, em um caminho curto e sem espaços (por exemplo <code>C:\dev\assistente-analitico-ia</code>). Cada dia diz o que cria. Aqui está o resultado final:</p>
+<pre class="diagrama">assistente-analitico-ia/
+├── pyproject.toml            # D1 (uv init), cresce com `uv add`
+├── .env.example  .env        # D1  (.env fora do git)
+├── .gitignore  README.md  DIARIO.md
+├── Dockerfile  docker-compose.yml          # D2 (compose opcional)
+├── src/assistente/
+│   ├── __init__.py
+│   ├── config.py             # D1  constantes, modelos, preços, limites
+│   ├── llm.py                # D1  chamar_llm(), custo_usd() (+ D11 tracing)
+│   ├── schemas.py            # D2  modelos Pydantic
+│   ├── interpretar.py        # D2  extração estruturada
+│   ├── api.py                # D2  FastAPI (+ D3 /perguntar)
+│   ├── bq.py                 # D3  validar_sql(), executar_sql_seguro()
+│   ├── ferramentas.py        # D3  registro de ferramentas
+│   ├── prompts.py            # D3 (v1) → D4 (v2, v3)
+│   ├── agente_sql.py         # D3  loop de tool use à mão
+│   ├── rag/                  # D5, D6
+│   │   ├── chunking.py  embeddings.py  indice.py  buscar.py
+│   ├── anomalias.py          # D7
+│   ├── investigador.py       # D8  workflow e agente
+│   ├── mcp_server.py         # D9
+│   ├── seguranca.py          # D10 PII, colunas sensíveis, guardrails
+│   ├── observabilidade.py    # D11 tracing JSONL
+│   └── roteador.py           # D11
+├── scripts/                  # dia01_experimentos.py, gerar_schema.py, resumo_custos.py
+├── docs/                     # glossario_negocio.md, schema_thelook.md,
+│                             # seguranca-red-team.md, arquitetura/ (D13)
+├── evals/                    # perguntas.jsonl, rodar_evals.py (D4),
+│                             # perguntas_recuperacao.jsonl, rodar_recuperacao.py (D6),
+│                             # limiar.json (D11)
+├── tests/
+├── data/                     # índice vetorial (fora do git)
+├── logs/                     # traces.jsonl (fora do git)
+└── .github/workflows/evals.yml   # D11</pre>
+<p>Execute sempre pela raiz do repositório, com <code>uv run</code>:</p>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -m assistente.agente_sql "Qual categoria teve a maior receita?"
+uv run pytest -q
+uv run uvicorn assistente.api:app --reload
+uv run python -m evals.rodar_evals --prompt v2 --split dev</code></pre></figure>
+</section>
+
+<section class="secao" id="por-dia">
+<h2>O que cada dia acrescenta</h2>
+<table>
+<thead><tr><th>Dia</th><th>Tema</th><th>Cria ou altera</th></tr></thead>
+<tbody>
+<tr><td><a href="dia-01.html">1</a></td><td>Panorama e primeira chamada</td><td><code>config.py</code>, <code>llm.py</code>, <code>scripts/dia01_experimentos.py</code>, <code>.env</code>, <code>.gitignore</code></td></tr>
+<tr><td><a href="dia-02.html">2</a></td><td>Python para aplicações de IA</td><td><code>schemas.py</code>, <code>interpretar.py</code>, <code>api.py</code>, <code>tests/</code>, <code>Dockerfile</code></td></tr>
+<tr><td><a href="dia-03.html">3</a></td><td>Prompts, tool use, text-to-SQL v1</td><td><code>bq.py</code>, <code>ferramentas.py</code>, <code>prompts.py</code> (v1), <code>agente_sql.py</code>, <code>scripts/gerar_schema.py</code>, <code>docs/schema_thelook.md</code></td></tr>
+<tr><td><a href="dia-04.html">4</a></td><td>Avaliação</td><td><code>evals/perguntas.jsonl</code>, <code>evals/rodar_evals.py</code>, <code>prompts.py</code> (v2, v3)</td></tr>
+<tr><td><a href="dia-05.html">5</a></td><td>Embeddings e RAG básico</td><td><code>docs/glossario_negocio.md</code>, <code>rag/</code>, ferramenta <code>buscar_definicoes</code></td></tr>
+<tr><td><a href="dia-06.html">6</a></td><td>RAG avançado</td><td><code>rag/buscar.py</code> (híbrido, rerank), <code>evals/perguntas_recuperacao.jsonl</code>, <code>evals/rodar_recuperacao.py</code></td></tr>
+<tr><td><a href="dia-07.html">7</a></td><td>Consolidação e ML clássico</td><td><code>anomalias.py</code>, testes, README</td></tr>
+<tr><td><a href="dia-08.html">8</a></td><td>Agentes</td><td><code>investigador.py</code>, ferramenta <code>detectar_anomalia</code></td></tr>
+<tr><td><a href="dia-09.html">9</a></td><td>MCP</td><td><code>mcp_server.py</code>, ferramentas <code>listar_tabelas</code> e <code>descrever_tabela</code></td></tr>
+<tr><td><a href="dia-10.html">10</a></td><td>Segurança e guardrails</td><td><code>seguranca.py</code>, <code>docs/seguranca-red-team.md</code>, testes de regressão</td></tr>
+<tr><td><a href="dia-11.html">11</a></td><td>LLMOps</td><td><code>observabilidade.py</code>, <code>roteador.py</code>, <code>scripts/resumo_custos.py</code>, <code>evals/limiar.json</code>, <code>.github/workflows/evals.yml</code></td></tr>
+<tr><td><a href="dia-12.html">12</a></td><td>Deploy na nuvem</td><td>Cloud Run, Secret Manager, conta de serviço, alerta de orçamento (opcional: Terraform)</td></tr>
+<tr><td><a href="dia-13.html">13</a></td><td>Arquitetura e governança</td><td><code>docs/arquitetura/</code> (C4, ADRs, custos, ameaças, EU AI Act)</td></tr>
+<tr><td><a href="dia-14.html">14</a></td><td>System design e fechamento</td><td>README final, vídeo de demonstração, retrospectiva</td></tr>
+</tbody>
+</table>
+</section>
+
+<section class="secao" id="contratos">
+<h2>Contratos entre os módulos</h2>
+<p>Estas são as assinaturas de que os dias dependem. Os dias seguintes assumem exatamente estes nomes. O código completo está na página de cada dia.</p>
+<figure class="codigo" data-arquivo="resumo dos contratos (não é um arquivo do projeto)"><pre><code class="language-python"># config.py (Dia 1)
+MODELO_GRANDE = "claude-opus-5-5"
+MODELO_MEDIO = "claude-sonnet-5-5"
+MODELO_PEQUENO = "claude-haiku-5-5"
+PRECOS: dict[str, dict[str, float]]          # USD por 1M de tokens; confira na página de preços
+TABELAS_PERMITIDAS = {"orders", "order_items", "products", "users", "inventory_items", "distribution_centers"}
+
+# llm.py (Dia 1)
+class RecusaDoModelo(Exception): ...
+def chamar_llm(prompt, *, modelo=MODELO_GRANDE, system=None, max_tokens=2000,
+               effort=None, formato=None) -> "ResultadoLLM": ...
+
+# ferramentas.py (Dia 3): registro único, usado pelo agente (3, 8) e pelo MCP (9)
+@dataclass(frozen=True)
+class Ferramenta:
+    nome: str; descricao: str; schema: dict; funcao: "Callable[..., str]"; somente_leitura: bool = True
+def registrar(f: Ferramenta) -> None: ...
+def definicoes(nomes=None) -> list[dict]: ...
+def executar(nome: str, entrada: dict) -> tuple[str, bool]: ...   # (conteúdo, is_error)
+
+# bq.py (Dia 3)
+def validar_sql(sql: str) -> "ValidacaoSQL": ...
+def executar_sql_seguro(sql: str, limite_linhas: int = 1000) -> "ResultadoSQL": ...
+
+# agente_sql.py (Dia 3)
+def perguntar_dados(pergunta, *, modelo=MODELO_GRANDE, versao_prompt="v3", max_iteracoes=8) -> "RespostaDados": ...
+
+# rag/buscar.py (Dias 5 e 6)
+def buscar_definicoes(consulta: str, k: int = 3) -> list["Trecho"]: ...
+
+# anomalias.py (Dia 7)
+def detectar_anomalia(serie, metodo="mad", limiar=3.5) -> list["Anomalia"]: ...
+
+# investigador.py (Dia 8)
+def investigar_workflow(pergunta) -> "RelatorioInvestigacao": ...
+def investigar_agente(pergunta, *, max_iteracoes=8, orcamento_usd=0.50) -> "RelatorioInvestigacao": ...</code></pre></figure>
+</section>
+
+<section class="secao" id="dataset">
+<h2>O dataset: thelook_ecommerce</h2>
+<p><code>bigquery-public-data.thelook_ecommerce</code> é um e-commerce fictício de roupas, mantido como dataset público do BigQuery. Os dados são sintéticos, o que é uma vantagem (sem dados pessoais reais, sem problema de privacidade para estudar) e um limite (padrões regulares demais, poucas quedas dramáticas).</p>
+
+<table>
+<thead><tr><th>Tabela</th><th>O que é</th><th>Colunas esperadas</th></tr></thead>
+<tbody>
+<tr><td><code>orders</code></td><td>Um pedido por linha</td><td>order_id, user_id, status, gender, created_at, returned_at, shipped_at, delivered_at, num_of_item</td></tr>
+<tr><td><code>order_items</code></td><td>Itens de cada pedido: onde está o dinheiro</td><td>id, order_id, user_id, product_id, inventory_item_id, status, created_at, shipped_at, delivered_at, returned_at, sale_price</td></tr>
+<tr><td><code>products</code></td><td>Catálogo</td><td>id, cost, category, name, brand, retail_price, department, sku, distribution_center_id</td></tr>
+<tr><td><code>users</code></td><td>Clientes (dados sintéticos, mas com formato de dado pessoal: e-mail, nome, endereço)</td><td>id, first_name, last_name, email, age, gender, state, street_address, postal_code, city, country, latitude, longitude, traffic_source, created_at</td></tr>
+<tr><td><code>inventory_items</code></td><td>Unidades físicas em estoque</td><td>id, product_id, created_at, sold_at, cost, product_category, product_name, product_brand, product_retail_price, product_department, product_sku, product_distribution_center_id</td></tr>
+<tr><td><code>distribution_centers</code></td><td>Centros de distribuição</td><td>id, name, latitude, longitude</td></tr>
+<tr><td><code>events</code></td><td>Eventos de navegação (grande; <strong>fora</strong> da lista permitida de propósito)</td><td>id, user_id, sequence_number, session_id, created_at, ip_address, city, state, postal_code, browser, traffic_source, uri, event_type</td></tr>
+</tbody>
+</table>
+
+<aside class="callout aviso"><strong class="callout-titulo">Estas colunas são o esperado, não uma garantia</strong>
+<p>A lista acima é a que o material assume. As colunas de <code>order_items</code> foram conferidas em documentação pública; as demais podem ter mudado. No Dia 3 você gera o schema <em>do próprio BigQuery</em> com <code>scripts/gerar_schema.py</code> e passa a confiar nele, não nesta tabela. Fazer isso é o hábito certo: nunca escreva um prompt de text-to-SQL a partir da memória.</p></aside>
+
+<p>Para conferir os valores de <code>status</code> e a faixa de datas (faça uma vez, no Dia 3):</p>
+<figure class="codigo"><pre><code class="language-sql">SELECT status, COUNT(*) AS itens
+FROM `bigquery-public-data.thelook_ecommerce.order_items`
+GROUP BY status
+ORDER BY itens DESC;
+
+SELECT MIN(created_at) AS primeiro, MAX(created_at) AS ultimo
+FROM `bigquery-public-data.thelook_ecommerce.order_items`;</code></pre></figure>
+<p>Esperado: valores como <code>Complete</code>, <code>Shipped</code>, <code>Processing</code>, <code>Cancelled</code> e <code>Returned</code>. Os dados seguem até uma data recente e as últimas semanas podem estar incompletas, então use datas relativas ao <code>MAX(created_at)</code> quando fizer sentido ("último trimestre" a partir de <code>CURRENT_DATE()</code> pode pegar um período parcial).</p>
+
+<aside class="callout custo"><strong class="callout-titulo">Custo de consulta</strong>
+<p>O BigQuery cobra por bytes lidos. As tabelas do thelook são pequenas perto do 1 TiB gratuito por mês, mas a tabela <code>events</code> é bem maior. Por isso ela fica fora da lista permitida e toda consulta passa por dry-run e por <code>maximum_bytes_billed</code>. As consultas ao dataset público são cobradas no <em>seu</em> projeto.</p></aside>
+</section>
+
+<section class="secao" id="convencoes">
+<h2>Convenções</h2>
+<ul>
+  <li><strong>Python 3.12</strong>, type hints, docstrings curtas em português, nomes de funções e variáveis em português (como nos contratos acima).</li>
+  <li><strong>Tudo pela raiz, com <code>uv run</code>.</strong> Sem ativar ambiente virtual.</li>
+  <li><strong>Segredos só em <code>.env</code></strong> (fora do git) ou no Secret Manager em produção.</li>
+  <li><strong>Um commit por dia</strong>, com mensagem <code>dia NN: o que foi entregue</code>.</li>
+  <li><strong>Testes que não gastam dinheiro:</strong> o modelo e o BigQuery são substituídos por falsos nos testes unitários. Testes que chamam a API de verdade ficam separados e são marcados.</li>
+  <li><strong>Nada de <code>temperature</code>, <code>top_p</code> ou <code>top_k</code>:</strong> os modelos atuais rejeitam esses parâmetros. O controle é por <code>effort</code> e por prompt. O Dia 1 explica o porquê.</li>
+</ul>
+</section>
+
+<section class="secao" id="pronto">
+<h2>Definição de pronto do projeto</h2>
+<p>Ao fim do Dia 14, marque o que você consegue demonstrar com evidência (número, log, link ou captura de tela):</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="p-t1" data-progress> Uma pergunta em linguagem natural vira SQL, executa com segurança e volta explicada.</label></li>
+  <li><label><input type="checkbox" id="p-t2" data-progress> Existe um conjunto de avaliação com taxa de acerto por tipo de pergunta e histórico de versões do prompt.</label></li>
+  <li><label><input type="checkbox" id="p-t3" data-progress> O RAG tem recuperação e resposta avaliadas separadamente.</label></li>
+  <li><label><input type="checkbox" id="p-t4" data-progress> O agente investigador tem limites de iteração e de custo, e você sabe justificar workflow versus agente.</label></li>
+  <li><label><input type="checkbox" id="p-t5" data-progress> As ferramentas atendem o agente e um cliente MCP externo.</label></li>
+  <li><label><input type="checkbox" id="p-t6" data-progress> Há um relatório de red teaming com pelo menos 10 ataques e correções.</label></li>
+  <li><label><input type="checkbox" id="p-t7" data-progress> O CI barra uma regressão de qualidade, e você sabe quanto custa cada requisição.</label></li>
+  <li><label><input type="checkbox" id="p-t8" data-progress> O serviço roda no Cloud Run, autenticado, com segredos no Secret Manager e teto de custo.</label></li>
+  <li><label><input type="checkbox" id="p-t9" data-progress> O documento de arquitetura tem C4, ADRs, custos, ameaças e classificação no EU AI Act.</label></li>
+</ul>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

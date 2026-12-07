@@ -1,0 +1,1716 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dia 11 · LLMOps: observabilidade, custo e CI</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="dia-11" data-dia="11" data-titulo="LLMOps" data-tema="Saber quanto cada pergunta custa, por onde passou e travar regressões no CI" data-data="Qui 17/12" data-horas="4h">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Dia 11 · Qui 17/12 · 4h</p>
+  <h1>LLMOps: observabilidade, custo e CI</h1>
+  <p class="dia-tema">Seu assistente já responde, avalia e se defende. Hoje ele passa a dizer quanto cada pergunta custou, onde o tempo foi gasto e, a cada pull request, se a qualidade continua a mesma.</p>
+</header>
+
+<!-- ============ OBJETIVO ============ -->
+<section class="secao" id="objetivo">
+<h2>Objetivo do dia</h2>
+<p>Em dados, ninguém confia num pipeline sem log de execução, SLA de atualização e uma ideia de quanto ele custa por consulta. Um sistema com LLM precisa do mesmo, com agravantes: o custo muda a cada requisição (tokens), a resposta pode estar errada com status 200 e o provedor atualiza o modelo sem avisar o seu código. Hoje você instrumenta o assistente com tracing próprio, mede o que vale medir (latência p50 e p95, custo por pergunta, tokens, cache), compara <strong>roteamento de modelos</strong> com a alternativa mais simples (um modelo só, com <code>effort</code> menor) usando números seus, liga e mede <strong>prompt caching</strong> e coloca os evals do Dia 4 no GitHub Actions com um portão que bloqueia o merge quando a acurácia cai.</p>
+<h3>Ao fim do dia você...</h3>
+<ul class="ao-fim">
+  <li>✅ Tem o <code>observabilidade.py</code> funcionando e testado, e cada pergunta gera um trace com a árvore de spans, os tokens e o custo em dólar.</li>
+  <li>✅ Gera CSVs de custo por dia, por modelo e por pergunta, prontos para o Power BI, e sabe dizer o custo por pergunta e a latência p95 do seu sistema.</li>
+  <li>✅ Mediu prompt caching (<code>cache_read_input_tokens</code>) e comparou roteamento contra um modelo único, decidindo com acurácia, custo e p95 na mesa.</li>
+  <li>✅ Tem um workflow que roda os evals a cada PR e um portão que sai com código diferente de zero quando a qualidade cai.</li>
+</ul>
+<p><strong>Pré-requisitos:</strong> Dia 1 (<code>llm.py</code>), Dia 3 (<code>ferramentas.py</code>, <code>agente_sql.py</code>), Dia 4 (<code>rodar_evals.py</code> e os JSONs em <code>evals/resultados/</code>) e Dia 10 (<code>mascarar_pii</code>, usada para guardar conteúdo nos traces sem dados pessoais). <strong>Horas:</strong> 4h (1h de teoria, 3h de prática).</p>
+</section>
+
+<!-- ============ AGENDA ============ -->
+<section class="secao" id="agenda">
+<h2>Agenda do dia</h2>
+<ol class="agenda">
+  <li><span class="hora">1h00</span><div><strong>Teoria</strong><p>Tracing, métricas e FinOps, prompt caching, roteamento versus modelo único, confiabilidade, evals no CI, A/B e drift. Leia a seção Teoria inteira.</p></div></li>
+  <li><span class="hora">0h10</span><div><strong>Setup</strong><p>Branch nova e conferência dos arquivos dos Dias 1, 3 e 4 que serão alterados.</p></div></li>
+  <li><span class="hora">1h10</span><div><strong>Prática (construção)</strong><p><code>observabilidade.py</code> com testes, integração em <code>llm.py</code>, <code>ferramentas.py</code> e <code>agente_sql.py</code>, <code>resumo_custos.py</code> e <code>roteador.py</code>.</p></div></li>
+  <li><span class="hora">1h00</span><div><strong>Prática (medição, gasta centavos)</strong><p>Experimento de prompt caching em três cenários e comparação de três configurações de modelo sobre o split dev.</p></div></li>
+  <li><span class="hora">0h30</span><div><strong>CI</strong><p>Portão de qualidade, <code>limiar.json</code>, <code>evals.yml</code>, login no GCP sem chave JSON, um PR de teste que precisa ficar vermelho.</p></div></li>
+  <li><span class="hora">0h10</span><div><strong>Fechamento</strong><p>Suíte completa, commit e diário.</p></div></li>
+  <li><span class="hora">+1h</span><div><strong>Extra (opcional)</strong><p>Langfuse (seção opcional dos exemplos) e os exercícios 3 e 4.</p></div></li>
+</ol>
+</section>
+
+<!-- ============ TEORIA ============ -->
+<section class="secao" id="teoria">
+<h2>Teoria</h2>
+
+<h3>1. Por que operar um sistema de IA é um problema à parte</h3>
+<p>Software tradicional falha de forma barulhenta: exceção, status 500, tela vermelha. Um sistema com LLM tem quatro características que escondem a falha. Primeiro, é <strong>não determinístico</strong>: a mesma pergunta pode render duas respostas diferentes, então "testei e funcionou" vale pouco. Segundo, o <strong>custo é variável por requisição</strong>: uma pergunta que faz o agente dar oito voltas custa dez vezes mais que uma que resolve em uma. Terceiro, a <strong>qualidade degrada em silêncio</strong>: a API devolve 200 e um SQL plausível que soma o dado errado. Quarto, há uma <strong>dependência externa que muda</strong>: modelo, preço e limites são do provedor.</p>
+<p>A ponte com o seu mundo é direta. Seu pipeline ELT tem log de execução, tempo de carga, monitor de frescor e, no BigQuery, custo por bytes lidos. LLMOps é a mesma disciplina aplicada a um serviço cujo "motor" cobra por token. Ela responde três perguntas, nesta ordem: <strong>quanto custa</strong> (tracing e métricas), <strong>está rápido e de pé</strong> (métricas e alertas) e <strong>está certo</strong> (evals, que você construiu no Dia 4 e hoje coloca para rodar sozinhos).</p>
+<pre class="diagrama">   ┌──────────────┐   ┌──────────────┐   ┌──────────────┐   ┌──────────────┐
+   │ desenvolver  │──►│   avaliar    │──►│   publicar   │──►│   observar   │
+   │ prompt/código│   │ evals + CI   │   │ deploy (Dia  │   │ traces, custo│
+   └──────▲───────┘   │ (portão)     │   │ 12)          │   │ p95, drift   │
+          │           └──────────────┘   └──────────────┘   └──────┬───────┘
+          └─────────────  o que a observação revela vira caso de eval  ◄┘</pre>
+
+<h3>2. Tracing: trace, span e generation</h3>
+<p>Um <strong>trace</strong> é a história completa de uma requisição (uma pergunta do usuário). Um <strong>span</strong> é um trecho dela com início e duração: a chamada ao LLM, a execução de uma ferramenta, a consulta ao BigQuery. Cada span aponta para o pai, então dá para reconstruir a árvore. <strong>Generation</strong> é o nome que ferramentas como o Langfuse dão ao span que é uma chamada ao modelo (guarda modelo, tokens e custo); no nosso JSONL é simplesmente o span com o campo <code>modelo</code> preenchido.</p>
+<pre class="diagrama">trace 9f2c…  (uma pergunta: "Por que a receita caiu em novembro?")
+└─ perguntar_dados ............................................ 14,2 s   US$ 0,031
+   ├─ llm.chamada      opus  3.100 in / 180 out  ............... 4,1 s   US$ 0,016
+   ├─ ferramenta.executar_sql_seguro  ........................... 2,9 s   (BigQuery)
+   ├─ llm.chamada      opus  3.600 in / 210 out  ............... 5,0 s   US$ 0,019
+   └─ ferramenta.executar_sql_seguro  ........................... 0,8 s</pre>
+<p>O padrão aberto para isso é o <strong>OpenTelemetry</strong>: <code>trace_id</code> de 32 caracteres hexadecimais e <code>span_id</code> de 16. Nosso tracing usa exatamente esses formatos de propósito, para que a migração futura (Langfuse, Cloud Trace ou qualquer coletor OTel) seja troca de destino, não de modelo mental. Antes de adotar uma plataforma, vale construir a versão mínima: três horas de código que você entende por inteiro ensinam mais sobre o que registrar do que qualquer painel pronto.</p>
+<p><strong>O que registrar:</strong> nome, início, duração, pai, modelo, os quatro contadores de tokens (entrada, saída, cache lido, cache escrito), custo, <code>stop_reason</code>, erro e poucos atributos pequenos (<code>bloqueada=True</code>, <code>effort</code>). <strong>O que não registrar por padrão:</strong> o texto do prompt e da resposta. Eles têm dados pessoais (Dia 10), incham o armazenamento e raramente são necessários para custo e latência. Nosso módulo só guarda trechos com <code>TRACE_CONTEUDO=1</code>, mascarados com <code>mascarar_pii</code> e cortados em 500 caracteres.</p>
+<p><strong>Como o span sabe quem é o pai sem você passar parâmetro:</strong> com <code>contextvars</code>. Uma <code>ContextVar</code> guarda "o span atual" e cada thread ou tarefa assíncrona enxerga o seu valor. Duas regras que o teste do dia verifica: tarefas <code>asyncio</code> (e <code>asyncio.to_thread</code>) herdam o contexto sozinhas; um <code>ThreadPoolExecutor</code> comum <strong>não</strong>, e você precisa submeter <code>contextvars.copy_context().run</code>. Sem isso o span da thread nasce órfão, num trace novo.</p>
+
+<h3>3. Métricas que importam e FinOps</h3>
+<table>
+<thead><tr><th>Métrica</th><th>Como calcular</th><th>Por que importa</th><th>Alerta típico</th></tr></thead>
+<tbody>
+<tr><td>Latência p50 e p95</td><td>percentis da duração do span raiz</td><td>A média esconde a cauda: 95 respostas de 3 s e 5 de 40 s dão média de 4,9 s e uma experiência ruim para 1 usuário em 20.</td><td>p95 acima do combinado por 15 min</td></tr>
+<tr><td>Custo por requisição</td><td>soma do <code>custo_usd</code> dos spans do trace</td><td>Agente faz várias chamadas: o custo é do trace, não da chamada.</td><td>trace acima de <code>ORCAMENTO_USD_POR_PERGUNTA</code></td></tr>
+<tr><td>Custo por tarefa concluída</td><td>custo total do período ÷ perguntas respondidas corretamente</td><td>É a métrica de negócio. Um modelo barato que erra 30% pode sair mais caro por acerto.</td><td>subida semana a semana</td></tr>
+<tr><td>Tokens (entrada, saída, cache)</td><td>soma por dia e por modelo</td><td>Explicam o custo: entrada cresce com o histórico do agente, saída custa mais por token.</td><td>entrada média +30% sem mudança de produto</td></tr>
+<tr><td>Taxa de erro</td><td>spans com <code>erro</code> ÷ total, separando recusa, bloqueio de guardrail e falha de API</td><td>Bloqueio de guardrail é decisão sua; falha de API é do ambiente. Misturar impede o diagnóstico.</td><td>erros acima de 2%</td></tr>
+<tr><td>Taxa de acerto de cache</td><td><code>cache_leitura ÷ (entrada + cache_leitura + cache_escrita)</code></td><td>Mostra se o prompt caching está funcionando de fato.</td><td>queda brusca após deploy</td></tr>
+</tbody>
+</table>
+<p><strong>FinOps</strong> é tratar esses números como orçamento. Três hábitos: um teto de custo por pergunta (<code>ORCAMENTO_USD_POR_PERGUNTA</code> e <code>MAX_ITERACOES_AGENTE</code>, já no projeto), alertas de gasto fora do código (limite de gastos no Console da Anthropic e alerta de orçamento no GCP, que você cria amanhã) e relatórios que respondem "quem gastou o quê" por dia, modelo e rota.</p>
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p>O CSV do dia é um mini cubo: dimensões <code>dia</code> e <code>modelo</code>, medidas <code>chamadas</code>, <code>tokens</code>, <code>custo_usd</code> e <code>latencia_p95_s</code>. Percentil não se soma nem se tira média entre grupos, igual a uma distinct count no Qlik: calcule o p95 na origem, por grupo, e só exiba. Se quiser p95 por semana no Power BI, recalcule a partir dos spans, não a partir dos p95 diários.</p></aside>
+
+<h3>4. Prompt caching: pague uma vez pelo prefixo</h3>
+<p>Seu agente reenvia a cada chamada o mesmo bloco enorme: regras do <code>system</code>, schema das tabelas, glossário e, dentro do loop, todo o histórico anterior. O <strong>prompt caching</strong> permite que a API guarde o estado do prefixo já processado e cobre bem menos para lê-lo nas chamadas seguintes. Na tabela de preços do curso, a <strong>leitura de cache custa de 5% a 10% do preço de entrada</strong> e a <strong>escrita custa cerca de 1,25 vez</strong> o preço de entrada (confira na <a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">página de preços</a>).</p>
+<p>A conta de equilíbrio é simples. Escrever o prefixo custa 25% a mais que não cachear; cada leitura economiza pelo menos 90% do custo daquele prefixo. Basta <strong>uma leitura</strong> dentro da janela de validade para o cache compensar. Se o prefixo for usado uma vez só, você pagou 25% a mais por nada.</p>
+<p><strong>Regras que fazem o cache funcionar ou não:</strong></p>
+<ul>
+  <li><strong>É match de prefixo exato.</strong> Qualquer byte diferente antes do ponto de corte invalida tudo dali para frente. A ordem é ferramentas, depois <code>system</code>, depois mensagens.</li>
+  <li><strong>Inimigos clássicos:</strong> horário ou UUID no começo do <code>system</code>, lista de ferramentas em ordem diferente a cada chamada, JSON sem <code>sort_keys</code> no prompt, trocar de modelo (cada modelo tem o seu cache).</li>
+  <li><strong>Existe um mínimo de tokens para cachear</strong> e ele varia por modelo. Prefixo menor que o mínimo não dá erro: simplesmente não cacheia, e <code>cache_read_input_tokens</code> fica em 0. Confira o valor na documentação de <a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">prompt caching</a>.</li>
+  <li><strong>A validade é curta</strong> (da ordem de minutos) e é renovada a cada uso. Tráfego esparso perde o cache entre as perguntas. Confirme o prazo atual na documentação.</li>
+  <li><strong>Como ligar:</strong> <code>cache_control={"type": "ephemeral"}</code> no topo da chamada cacheia até o último bloco cacheável. No loop do agente, as iterações seguintes leem do cache o histórico já enviado.</li>
+</ul>
+<p><strong>Como medir:</strong> no <code>usage</code> da resposta, <code>input_tokens</code> conta <em>apenas os tokens que não vieram do cache</em>. O prompt total é <code>input_tokens + cache_read_input_tokens + cache_creation_input_tokens</code>. Quem olha só <code>input_tokens</code> conclui que o prompt encolheu quando, na verdade, ele foi cacheado. Nossa função <code>custo_usd</code> do Dia 1 já soma os quatro contadores.</p>
+
+<h3>5. Roteamento de modelos e a alternativa que você precisa medir primeiro</h3>
+<p>A ideia: pergunta simples vai para o modelo pequeno, pergunta difícil para o grande. Com a tabela de preços do curso, a entrada do Haiku 5.5 custa US$ 0,10 por milhão de tokens contra US$ 4,00 do Opus 5.5, uma razão de 40 vezes, o que torna a ideia sedutora. Mas roteamento é complexidade que você passa a manter, e existem outras formas de gastar menos:</p>
+<table>
+<thead><tr><th>Estratégia</th><th>Custo</th><th>Risco principal</th></tr></thead>
+<tbody>
+<tr><td>A. Tudo no modelo grande</td><td>o mais alto</td><td>Pagar caro por perguntas triviais</td></tr>
+<tr><td>B. Tudo no modelo pequeno</td><td>o mais baixo</td><td>Acurácia menor nas perguntas difíceis</td></tr>
+<tr><td>C. <strong>Um modelo só, com <code>effort</code> menor</strong></td><td>médio, sem peça nova</td><td>Pensar menos pode piorar as perguntas difíceis</td></tr>
+<tr><td>D. Roteador por regras (o do dia)</td><td>baixo a médio</td><td>Roteou errado: pergunta difícil no modelo pequeno, resposta errada com cara de certa</td></tr>
+<tr><td>E. Cascata (começa pequeno, escala se falhar)</td><td>baixo, mas paga duas vezes ao escalar</td><td>Só pega falha <em>declarada</em>; SQL válido e errado passa</td></tr>
+<tr><td>F. Roteador por LLM ou classificador treinado</td><td>acrescenta uma chamada</td><td>Latência extra e mais um componente para avaliar</td></tr>
+</tbody>
+</table>
+<p>O roteamento também tem custos ocultos: <strong>fragmenta o cache</strong> (cada modelo cacheia separado), exige que você mantenha regras e adiciona um modo de falha novo (o erro de roteamento). Por isso a regra do dia é: <strong>meça A, B, C e D no mesmo split dev, com o mesmo prompt, e escolha a mais barata cuja acurácia fique dentro de uma margem que você definiu antes de ver os números</strong>. Compare em <em>custo por acerto</em> (custo total ÷ respostas corretas), acurácia por tipo de pergunta (Dia 4) e p95. Lembre que com 30 perguntas a diferença de poucos pontos é ruído (Dia 4 e Exercício 4 de hoje): decisão com margem apertada pede mais amostra.</p>
+
+<h3>6. Confiabilidade: retries, timeouts, fallback e cache semântico</h3>
+<p><strong>Retries.</strong> O SDK da Anthropic já repete automaticamente erros transitórios (429, 5xx, falha de conexão) com espera crescente, com <code>max_retries=2</code> por padrão. <strong>Não escreva um laço de retry por cima</strong>: os dois se multiplicam. Ajuste <code>max_retries</code> e <code>timeout</code> ao criar o cliente. Um detalhe de observabilidade: a duração do span inclui as tentativas, então o p95 pode subir sem aparecer um único erro.</p>
+<p><strong>Timeouts e fallback.</strong> O limite de leitura padrão do SDK é de 600 s, adequado para tarefas longas e péssimo para uma API que o usuário espera: defina um orçamento de tempo por rota e trate <code>anthropic.APITimeoutError</code> com uma mensagem útil. Em falha persistente, a cascata do roteador escala para o modelo grande; em indisponibilidade do provedor, a saída é outro provedor ou plataforma (Dia 12), o que exige não depender de recursos exclusivos de um deles.</p>
+<p><strong>Cache semântico</strong> (devolver uma resposta guardada quando a pergunta nova é "parecida" por embedding) parece economia grátis e tem riscos reais: (1) resposta velha, porque "receita do último mês" muda com o calendário; (2) falso acerto, porque "receita de 2024" e "receita de 2025" têm embeddings quase iguais; (3) vazamento entre usuários com permissões diferentes; (4) invalidação quando mudam o dado, o schema ou o prompt. A alternativa segura é o cache <em>exato</em>, com chave formada por pergunta normalizada, versão do prompt e data de referência do dado.</p>
+<p><strong>Batch API.</strong> Processa requisições de forma assíncrona com 50% de desconto sobre o preço normal. Serve para o que não tem usuário esperando: evals grandes, reprocessamento de documentos, classificação em lote. Não serve para chat. Detalhes de prazo e limites na documentação.</p>
+
+<h3>7. Qualidade contínua: evals no CI, A/B e drift</h3>
+<p><strong>O portão de qualidade.</strong> A cada pull request, o CI roda duas camadas: os testes offline (de graça, segundos) e os evals com LLM e BigQuery (custam centavos, minutos). Um script lê o JSON do eval e compara com o arquivo versionado <code>evals/limiar.json</code>. Ele sai com código 0 se aprovou e diferente de zero se reprovou, e o GitHub marca o check como falho. As regras do nosso portão: <strong>acurácia mínima geral</strong>, <strong>mínima por tipo</strong> (uma média boa esconde a regressão em <code>join</code>), <strong>queda máxima contra a base</strong>, <strong>custo por pergunta</strong> e <strong>p95</strong>. E o portão <strong>falha fechado</strong>: sem resultado, ele reprova (código 2), porque "o eval nem rodou" não pode contar como aprovação.</p>
+<p><strong>Ruído.</strong> Com 30 perguntas, a acurácia medida tem intervalo largo (Dia 4). Um limiar apertado reprova PRs bons por azar e treina a equipe a ignorar o vermelho. Defina a margem de propósito, aumente a amostra onde o custo permitir e rode mais de uma vez quando a decisão for apertada. O Exercício 4 calcula o tamanho do problema.</p>
+<p><strong>Custo do CI.</strong> Rode em cada PR o modelo pequeno no split dev; deixe o modelo grande e o split completo para uma execução agendada ou pré-release; use Batch API para suítes grandes. Um PR que só mexe em documentação não deve gastar API (filtro de <code>paths</code>, com a ressalva que você verá nas armadilhas).</p>
+<p><strong>Credenciais no CI.</strong> Chave JSON de conta de serviço é uma credencial de longa duração: vaza em log, não expira, exige rotação manual. O <strong>Workload Identity Federation</strong> troca um token OIDC de curta duração, emitido pelo GitHub para aquela execução, por acesso à conta de serviço, e a regra de confiança fica amarrada ao seu repositório. É o recomendado; a chave JSON só se justifica em estudo. PR vindo de <em>fork</em> não recebe segredos, então o job que gasta API precisa ser pulado nesse caso.</p>
+<p><strong>A/B de prompt e drift.</strong> Em produção, divida o tráfego por hash do usuário, registre <code>versao_prompt</code> no span e compare proxies baratos (custo, latência, erro, "polegar" do usuário); qualidade de verdade pede eval sobre amostras. O drift tem três fontes: os dados mudam (colunas e categorias novas), as perguntas mudam e o modelo muda (fixe o ID e rode os evals ao trocar). Rotina mínima: eval agendado semanal, revisão de uma amostra de traces e alertas em erro e custo.</p>
+
+<h3>8. Opcional: Langfuse e OpenTelemetry</h3>
+<aside class="callout aviso"><strong class="callout-titulo">API muda rápido: confira</strong>
+<p>O Langfuse é uma plataforma de observabilidade para LLMs (traces, custo, prompts versionados, avaliações) que pode ser auto-hospedada ou usada na nuvem. O SDK Python 5.x exporta <code>observe</code>, <code>get_client</code> e <code>Langfuse</code>, mas nomes de métodos e variáveis mudam entre versões principais. O exemplo da seção seguinte foi verificado offline na versão 5.3, não contra um servidor. Confira a <a href="https://langfuse.com/docs" target="_blank" rel="noopener">documentação</a> da versão que você instalar.</p></aside>
+<p>Escolha por critério: o JSONL próprio basta para custo e latência de um serviço, não tem dependência e funciona no Cloud Run via stdout. Uma plataforma passa a valer quando você precisa de interface para navegar traces, comparar versões de prompt, anotar respostas com avaliadores humanos ou quando vários times compartilham o mesmo painel. Como o seu tracing já usa os formatos do OpenTelemetry, trocar de destino depois é barato.</p>
+</section>
+
+<!-- ============ EXEMPLOS ============ -->
+<section class="secao" id="exemplos">
+<h2>Exemplos comentados</h2>
+<p>Os arquivos abaixo são o código completo do dia. Nenhum deles chama rede nos testes. Só o experimento de cache e os evals do CI gastam dinheiro, e cada um avisa antes.</p>
+
+<h3>O módulo de tracing: observabilidade.py</h3>
+<p>O arquivo tem três partes. Cole na ordem em <code>src/assistente/observabilidade.py</code>. Decisões que valem a leitura: um <code>threading.Lock</code> garante que cada linha do JSONL seja gravada inteira; a falha ao gravar vira aviso no <code>stderr</code> e nunca derruba a requisição do usuário (observabilidade que causa incidente é pior que nenhuma); <code>span</code> registra a exceção e a propaga, sem engolir; e os campos <code>severity</code> e <code>message</code> existem porque o Cloud Logging os reconhece em logs JSON no stdout, o que usaremos amanhã.</p>
+<figure class="codigo" data-arquivo="src/assistente/observabilidade.py (parte 1 de 3)"><pre><code class="language-python">"""Tracing próprio em JSONL (Dia 11): um registro por span, uma linha por registro.
+
+Modelo mental: trace = uma requisição inteira; span = um trecho dela (chamada ao LLM, ferramenta,
+consulta). Cada span aponta para o pai (parent_id), então dá para reconstruir a árvore depois.
+Destino: logs/traces.jsonl por padrão. TRACES_PATH=stdout (Cloud Run) ou TRACES_PATH=off (desliga).
+"""
+from __future__ import annotations
+
+import contextvars
+import functools
+import inspect
+import json
+import os
+import sys
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterator, TypeVar
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+# ContextVar: cada thread/tarefa async enxerga o SEU trace e o SEU span "atual".
+# É isso que permite span aninhado sem passar parent_id por parâmetro.
+_trace_atual: contextvars.ContextVar[str | None] = contextvars.ContextVar("trace_atual", default=None)
+_span_atual: contextvars.ContextVar[str | None] = contextvars.ContextVar("span_atual", default=None)
+_trava = threading.Lock()
+
+# Campos que sobem para o nível de cima do registro (viram colunas fáceis no CSV e no Power BI).
+CAMPOS_LLM = (
+    "modelo", "tokens_entrada", "tokens_saida", "tokens_cache_leitura", "tokens_cache_escrita",
+    "custo_usd", "stop_reason",
+)
+</code></pre></figure>
+<figure class="codigo" data-arquivo="src/assistente/observabilidade.py (parte 2 de 3)"><pre><code class="language-python">class Span:
+    """Registro em construção. Use .definir(...) para anexar atributos enquanto o trecho roda."""
+
+    def __init__(self, nome: str, trace_id: str, span_id: str, parent_id: str | None, atributos: dict[str, Any]):
+        self.nome = nome
+        self.trace_id = trace_id
+        self.span_id = span_id
+        self.parent_id = parent_id
+        self.atributos = atributos
+        self.erro: str | None = None
+
+    def definir(self, **atributos: Any) -&gt; None:
+        self.atributos.update(atributos)
+
+    def registrar_llm(self, resultado: Any) -&gt; None:
+        """Copia modelo, tokens, custo e stop_reason de um ResultadoLLM (ou de qualquer objeto parecido)."""
+        for campo in CAMPOS_LLM:
+            if hasattr(resultado, campo):
+                self.atributos[campo] = getattr(resultado, campo)
+
+    def registrar_conteudo(self, **textos: Any) -&gt; None:
+        """Guarda trechos de prompt/resposta SOMENTE se TRACE_CONTEUDO=1, e sempre com PII mascarada."""
+        if os.getenv("TRACE_CONTEUDO") != "1":
+            return
+        from assistente.seguranca import mascarar_pii  # import tardio: só paga o custo se o recurso estiver ligado
+
+        for chave, texto in textos.items():
+            self.atributos[chave] = mascarar_pii(str(texto))[:500]
+
+
+def _destino() -&gt; str:
+    return os.getenv("TRACES_PATH", "logs/traces.jsonl")
+
+
+def _gravar(s: Span, inicio: datetime, duracao_s: float) -&gt; None:
+    destino = _destino()
+    if destino == "off":
+        return
+    registro: dict[str, Any] = {
+        "trace_id": s.trace_id,
+        "span_id": s.span_id,
+        "parent_id": s.parent_id,
+        "nome": s.nome,
+        "inicio": inicio.isoformat(),
+        "duracao_s": round(duracao_s, 4),
+        "erro": s.erro,
+        # "severity" e "message" são campos que o Cloud Logging reconhece em logs JSON no stdout.
+        "severity": "ERROR" if s.erro else "INFO",
+        "message": s.nome,
+    }
+    extras = dict(s.atributos)
+    for campo in CAMPOS_LLM:
+        registro[campo] = extras.pop(campo, None)
+    registro["atributos"] = extras
+    linha = json.dumps(registro, ensure_ascii=False, default=str) + "\n"
+    try:
+        with _trava:  # uma linha inteira por vez: threads não misturam registros
+            if destino == "stdout":
+                sys.stdout.write(linha)
+                sys.stdout.flush()
+            else:
+                caminho = Path(destino)
+                caminho.parent.mkdir(parents=True, exist_ok=True)
+                with caminho.open("a", encoding="utf-8") as arquivo:
+                    arquivo.write(linha)
+    except OSError as erro:  # observabilidade nunca pode derrubar a requisição do usuário
+        print(f"[observabilidade] falha ao gravar span: {erro}", file=sys.stderr)
+
+
+@contextmanager
+def span(nome: str, **atributos: Any) -&gt; Iterator[Span]:
+    """Abre um span. Se já existe um trace/span ativo neste contexto, o novo vira filho dele."""
+    trace_id = _trace_atual.get() or uuid.uuid4().hex   # 32 hex, como no OpenTelemetry
+    s = Span(nome, trace_id, uuid.uuid4().hex[:16], _span_atual.get(), dict(atributos))
+    token_trace = _trace_atual.set(trace_id)
+    token_span = _span_atual.set(s.span_id)
+    inicio = datetime.now(timezone.utc)
+    t0 = time.perf_counter()
+    try:
+        yield s
+    except BaseException as erro:  # registra e propaga: o span nunca engole a exceção
+        s.erro = f"{type(erro).__name__}: {erro}"[:500]
+        raise
+    finally:
+        _span_atual.reset(token_span)
+        _trace_atual.reset(token_trace)
+        _gravar(s, inicio, time.perf_counter() - t0)
+
+
+def trace_id_atual() -&gt; str | None:
+    """Útil para devolver ao usuário (cabeçalho X-Trace-Id) e achar a requisição depois."""
+    return _trace_atual.get()
+</code></pre></figure>
+<figure class="codigo" data-arquivo="src/assistente/observabilidade.py (parte 3 de 3)"><pre><code class="language-python">def rastrear(nome: str | None = None, *, llm: bool = False) -&gt; Callable[[F], F]:
+    """Decorator que envolve a função em um span. Funciona com funções normais e `async def`.
+
+    llm=True: o retorno é um ResultadoLLM; modelo, tokens e custo vão para o span.
+    """
+
+    def decorador(funcao: F) -&gt; F:
+        rotulo = nome or funcao.__qualname__
+
+        def iniciais(kwargs: dict[str, Any]) -&gt; dict[str, Any]:
+            return {k: kwargs[k] for k in ("modelo", "effort") if kwargs.get(k) is not None}
+
+        def pos_chamada(s: Span, args: tuple, kwargs: dict[str, Any], resultado: Any) -&gt; None:
+            if llm:
+                s.registrar_llm(resultado)
+                prompt = args[0] if args else kwargs.get("prompt", "")
+                s.registrar_conteudo(prompt=prompt, resposta=getattr(resultado, "texto", ""))
+
+        if inspect.iscoroutinefunction(funcao):
+
+            @functools.wraps(funcao)
+            async def interno_async(*args: Any, **kwargs: Any) -&gt; Any:
+                with span(rotulo, **iniciais(kwargs)) as s:
+                    resultado = await funcao(*args, **kwargs)
+                    pos_chamada(s, args, kwargs, resultado)
+                    return resultado
+
+            return interno_async  # type: ignore[return-value]
+
+        @functools.wraps(funcao)
+        def interno(*args: Any, **kwargs: Any) -&gt; Any:
+            with span(rotulo, **iniciais(kwargs)) as s:
+                resultado = funcao(*args, **kwargs)
+                pos_chamada(s, args, kwargs, resultado)
+                return resultado
+
+        return interno  # type: ignore[return-value]
+
+    return decorador
+
+
+def ler_traces(caminho: str | Path | None = None) -&gt; list[dict[str, Any]]:
+    """Lê o JSONL de volta. Linhas em branco ou cortadas (processo morto no meio) são ignoradas."""
+    arquivo = Path(caminho or _destino())
+    if not arquivo.exists():
+        return []
+    registros = []
+    for linha in arquivo.read_text(encoding="utf-8").splitlines():
+        if not linha.strip():
+            continue
+        try:
+            registros.append(json.loads(linha))
+        except json.JSONDecodeError:
+            continue
+    return registros
+</code></pre></figure>
+
+<h3>Integração: três pontos de entrada e uma raiz</h3>
+<p>Instrumente três lugares e o resto vira filho automaticamente. Primeiro, a <strong>raiz</strong>: a função que atende uma pergunta. Segundo, a <strong>chamada ao LLM</strong>, onde modelo, tokens e custo sobem para o span. Terceiro, o <strong>ponto único das ferramentas</strong> (<code>ferramentas.executar</code>, que o Dia 10 já tornou o ponto central de segurança, e que serve também ao servidor MCP).</p>
+<figure class="codigo" data-arquivo="src/assistente/agente_sql.py (acrescente: a raiz do trace)"><pre><code class="language-python">from assistente.observabilidade import rastrear
+
+
+@rastrear("perguntar_dados")  # raiz do trace: tudo que acontecer dentro vira span filho
+def perguntar_dados(pergunta: str, *, modelo: str = MODELO_GRANDE, versao_prompt: str = "v3",
+                    max_iteracoes: int = MAX_ITERACOES_AGENTE,
+                    orcamento_usd: float = ORCAMENTO_USD_POR_PERGUNTA, effort: str | None = None) -&gt; RespostaDados:
+    ...  # a assinatura é a do Dia 3 (com orcamento_usd e effort); o corpo não muda
+</code></pre></figure>
+<figure class="codigo" data-arquivo="src/assistente/llm.py (acrescente o import e o decorator)"><pre><code class="language-python">from assistente.observabilidade import rastrear
+
+
+@rastrear("llm.chamada", llm=True)  # NOVO (Dia 11): uma linha acima do def que já existe
+def chamar_llm(prompt: str, *, modelo: str = MODELO_GRANDE, system: str | None = None, max_tokens: int = 2000,
+               effort: str | None = None, formato: type[BaseModel] | None = None) -&gt; ResultadoLLM:
+    ...  # o corpo do Dia 1 não muda
+</code></pre></figure>
+<p>Os parâmetros <code>modelo</code> e <code>effort</code> da chamada vão para os atributos do span, e <code>llm=True</code> copia modelo, tokens, custo e <code>stop_reason</code> do <code>ResultadoLLM</code>. Se a chamada levanta <code>RecusaDoModelo</code>, o span registra o erro e a exceção segue seu caminho.</p>
+<figure class="codigo" data-arquivo="src/assistente/ferramentas.py (a função executar, com span)"><pre><code class="language-python">def executar(nome: str, entrada: dict) -&gt; tuple[str, bool]:
+    """Ponto único por onde toda ferramenta passa (agente, workflow e servidor MCP)."""
+    with span(f"ferramenta.{nome}") as s:
+        if nome not in REGISTRO:
+            return f"Ferramenta desconhecida: {nome}", True
+        # Dia 10: política de segurança ANTES de executar. O erro volta ao modelo, que pode se corrigir.
+        bloqueio = checar_entrada_ferramenta(nome, entrada)
+        if bloqueio:
+            s.definir(bloqueada=True)
+            return bloqueio, True
+        try:
+            conteudo = REGISTRO[nome].funcao(**entrada)
+        except Exception as erro:  # o modelo precisa ver o erro para tentar de novo
+            s.definir(erro_ferramenta=type(erro).__name__)
+            return f"Erro em {nome}: {erro}", True
+        conteudo = conteudo[:LIMITE_CARACTERES]
+        # Dia 10: o que veio do mundo externo entra no contexto marcado como DADO.
+        return embalar_saida_ferramenta(nome, conteudo), False
+</code></pre></figure>
+<p>Os nomes <code>REGISTRO</code> e <code>LIMITE_CARACTERES</code> seguem o contrato do Dia 3; se o seu limite tem outro nome, mantenha o seu. Se você pulou o Dia 10, remova as duas linhas com <code>checar_entrada_ferramenta</code> e <code>embalar_saida_ferramenta</code> e devolva <code>conteudo, False</code>. O que importa aqui é <code>with span(f"ferramenta.{nome}") as s:</code> envolvendo o corpo, e <code>s.definir(...)</code> anotando o que aconteceu. Uma linha do arquivo <code>logs/traces.jsonl</code> fica assim (formatada aqui para leitura; no arquivo é uma linha só):</p>
+<p>Cada linha do <code>logs/traces.jsonl</code> é um JSON com <code>trace_id</code> (32 hex), <code>span_id</code> (16 hex), <code>parent_id</code> (nulo na raiz), <code>nome</code>, <code>inicio</code>, <code>duracao_s</code>, <code>erro</code>, <code>severity</code>, <code>message</code>, os campos de LLM (<code>modelo</code>, os quatro contadores de tokens, <code>custo_usd</code>, <code>stop_reason</code>) e <code>atributos</code> com o resto. O <code>parent_id</code> aponta para o span raiz, e o registro de um filho aparece no arquivo <em>antes</em> do pai, porque cada linha é gravada quando o span fecha: ao ler, ordene por <code>inicio</code>.</p>
+<aside class="callout aviso"><strong class="callout-titulo">Conteúdo nos traces</strong>
+<p>Por padrão o trace não guarda prompt nem resposta. Com <code>TRACE_CONTEUDO=1</code> ele guarda os primeiros 500 caracteres, já passados por <code>mascarar_pii</code>. Mascarar não é anonimizar: nome próprio e texto livre passam. Ligue só quando precisar depurar, em ambiente de desenvolvimento, e defina o prazo de retenção do arquivo antes de ligar em produção (GDPR, minimização e limitação da conservação).</p></aside>
+
+<h3>Os testes do tracing</h3>
+<p>Primeiro o <code>conftest.py</code>, que manda todo trace de teste para uma pasta temporária (o <code>logs/</code> real nunca é tocado) e oferece <code>carregar_script</code>, porque <code>scripts/</code> não é um pacote. Se você já tem um <code>conftest.py</code>, acrescente as duas fixtures. Depois os 12 testes. O <code>chamar_llm</code> do arquivo é um falso com o mesmo decorator do real, para o teste não depender de rede nem da sua implementação do Dia 1.</p>
+<figure class="codigo" data-arquivo="tests/conftest.py"><pre><code class="language-python">"""Fixtures compartilhadas. Este arquivo vale para a pasta tests/ inteira."""
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def arquivo_traces(tmp_path, monkeypatch):
+    """Todo teste grava os traces numa pasta temporária: logs/ do projeto nunca é tocado."""
+    caminho = tmp_path / "traces.jsonl"
+    monkeypatch.setenv("TRACES_PATH", str(caminho))
+    monkeypatch.delenv("TRACE_CONTEUDO", raising=False)
+    return caminho
+
+
+@pytest.fixture
+def carregar_script():
+    """scripts/ não é um pacote: carregamos o arquivo pelo caminho para testar as funções dele."""
+
+    def _carregar(nome: str):
+        caminho = Path(__file__).resolve().parents[1] / "scripts" / f"{nome}.py"
+        spec = importlib.util.spec_from_file_location(f"script_{nome}", caminho)
+        modulo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modulo)
+        return modulo
+
+    return _carregar
+</code></pre></figure>
+<figure class="codigo" data-arquivo="tests/test_observabilidade.py"><pre><code class="language-python">"""Testes offline da observabilidade: tracing JSONL, contextvars, threads, asyncio e privacidade."""
+import asyncio
+import contextvars
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from assistente.config import MODELO_GRANDE, MODELO_PEQUENO
+from assistente.llm import RecusaDoModelo, ResultadoLLM, custo_usd
+from assistente.observabilidade import ler_traces, rastrear, span, trace_id_atual
+
+
+@rastrear("llm.chamada", llm=True)
+def chamar_llm(prompt: str, *, modelo: str = MODELO_GRANDE, effort: str | None = None) -&gt; ResultadoLLM:
+    """Tem a mesma forma e o mesmo decorator do chamar_llm real, mas sem rede: tokens fixos."""
+    if "recusa" in prompt:
+        raise RecusaDoModelo("stop_reason == refusal")
+    return ResultadoLLM("ok", modelo, 1200, 150, 0, 0, 0.5, custo_usd(modelo, 1200, 150), "end_turn")
+
+
+def test_span_grava_uma_linha_jsonl(arquivo_traces):
+    with span("teste", pergunta_chars=42) as s:
+        s.definir(extra="x")
+    linhas = arquivo_traces.read_text(encoding="utf-8").splitlines()
+    assert len(linhas) == 1
+    r = json.loads(linhas[0])
+    assert r["nome"] == "teste" and r["parent_id"] is None and r["erro"] is None
+    assert r["atributos"] == {"pergunta_chars": 42, "extra": "x"}
+    assert len(r["trace_id"]) == 32 and len(r["span_id"]) == 16
+
+
+def test_span_aninhado_aponta_para_o_pai():
+    with span("raiz"):
+        with span("filho"):
+            pass
+    por_nome = {r["nome"]: r for r in ler_traces()}
+    assert por_nome["filho"]["parent_id"] == por_nome["raiz"]["span_id"]
+    assert por_nome["filho"]["trace_id"] == por_nome["raiz"]["trace_id"]
+    assert por_nome["raiz"]["parent_id"] is None
+
+
+def test_excecao_e_registrada_e_propagada():
+    with pytest.raises(ValueError):
+        with span("falha"):
+            raise ValueError("deu ruim")
+    [r] = ler_traces()
+    assert r["erro"] == "ValueError: deu ruim" and r["severity"] == "ERROR"
+    assert trace_id_atual() is None  # o contexto foi restaurado
+
+
+def test_decorator_em_funcao_normal_e_async():
+    @rastrear("soma")
+    def soma(a, b):
+        return a + b
+
+    @rastrear("soma_async")
+    async def soma_async(a, b):
+        return a + b
+
+    assert soma(1, 2) == 3 and asyncio.run(soma_async(2, 3)) == 5
+    assert [r["nome"] for r in ler_traces()] == ["soma", "soma_async"]
+
+
+def test_decorator_llm_grava_modelo_tokens_e_custo():
+    chamar_llm("quanto vendemos?", modelo=MODELO_PEQUENO, effort="low")
+    [r] = ler_traces()
+    assert r["nome"] == "llm.chamada" and r["modelo"] == MODELO_PEQUENO
+    assert r["tokens_entrada"] == 1200 and r["tokens_saida"] == 150
+    assert r["custo_usd"] == pytest.approx(0.000195) and r["atributos"]["effort"] == "low"
+    assert "prompt" not in r["atributos"]  # por padrão NÃO guardamos conteúdo
+
+
+def test_recusa_do_modelo_vira_erro_no_trace():
+    with pytest.raises(RecusaDoModelo):
+        chamar_llm("peça de recusa", modelo=MODELO_GRANDE)
+    [r] = ler_traces()
+    assert r["erro"].startswith("RecusaDoModelo")
+    assert r["modelo"] == MODELO_GRANDE and r["tokens_entrada"] is None  # o modelo foi pedido, mas não houve resultado
+
+
+def test_conteudo_so_e_guardado_com_a_flag_e_com_pii_mascarada(monkeypatch):
+    monkeypatch.setenv("TRACE_CONTEUDO", "1")
+    chamar_llm("meu CPF é 529.982.247-25, some meus pedidos")
+    [r] = ler_traces()
+    assert r["atributos"]["prompt"] == "meu CPF é [CPF], some meus pedidos"
+
+
+def test_thread_precisa_copiar_o_contexto():
+    def trabalho():
+        with span("na_thread"):
+            pass
+
+    with span("raiz"):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(trabalho).result()                                    # SEM cópia: perde o pai
+            pool.submit(contextvars.copy_context().run, trabalho).result()    # COM cópia: mantém
+    registros = ler_traces()
+    raiz = next(r for r in registros if r["nome"] == "raiz")
+    sem_copia, com_copia = [r for r in registros if r["nome"] == "na_thread"]
+    assert sem_copia["parent_id"] is None and sem_copia["trace_id"] != raiz["trace_id"]
+    assert com_copia["parent_id"] == raiz["span_id"] and com_copia["trace_id"] == raiz["trace_id"]
+
+
+def test_asyncio_herda_o_contexto_sozinho():
+    async def tarefa(n):
+        with span(f"tarefa{n}"):
+            await asyncio.sleep(0.01)
+
+    async def principal():
+        with span("raiz"):
+            await asyncio.gather(tarefa(1), tarefa(2), asyncio.to_thread(lambda: None))
+
+    asyncio.run(principal())
+    registros = ler_traces()
+    raiz = next(r for r in registros if r["nome"] == "raiz")
+    filhos = [r for r in registros if r["nome"].startswith("tarefa")]
+    assert len(filhos) == 2 and all(f["parent_id"] == raiz["span_id"] for f in filhos)
+
+
+def test_threads_concorrentes_nao_misturam_linhas(arquivo_traces):
+    def trabalho(i):
+        for j in range(50):
+            with span("carga", i=i, j=j):
+                pass
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(trabalho, range(8)))
+    linhas = arquivo_traces.read_text(encoding="utf-8").splitlines()
+    assert len(linhas) == 400 and all(json.loads(linha)["nome"] == "carga" for linha in linhas)
+
+
+def test_falha_ao_gravar_nao_derruba_a_aplicacao(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRACES_PATH", str(tmp_path))  # um DIRETÓRIO: abrir para escrita falha
+    with span("segue_a_vida"):
+        resultado = 42
+    assert resultado == 42
+
+
+def test_destinos_stdout_e_off(capsys, monkeypatch, arquivo_traces):
+    monkeypatch.setenv("TRACES_PATH", "stdout")
+    with span("para_o_stdout"):
+        pass
+    registro = json.loads(capsys.readouterr().out)
+    assert registro["message"] == "para_o_stdout" and registro["severity"] == "INFO"
+    monkeypatch.setenv("TRACES_PATH", "off")
+    with span("descartado"):
+        pass
+    assert not arquivo_traces.exists()
+</code></pre></figure>
+<p>Os testes que mais ensinam: <code>test_thread_precisa_copiar_o_contexto</code> (a regra do <code>copy_context</code>), <code>test_asyncio_herda_o_contexto_sozinho</code> (a regra oposta), <code>test_threads_concorrentes_nao_misturam_linhas</code> (400 linhas inteiras, sem mistura) e <code>test_falha_ao_gravar_nao_derruba_a_aplicacao</code> (aponta o destino para uma pasta, para forçar o erro).</p>
+
+<h3>Do JSONL para o Power BI: resumo_custos.py</h3>
+<p>O script lê os traces e escreve dois CSVs: <code>custos_por_modelo.csv</code> (uma linha por dia e modelo, com p50 e p95) e <code>custos_por_trace.csv</code> (uma linha por pergunta, de onde sai o custo por tarefa). Duas escolhas deliberadas: o percentil usa interpolação linear, igual ao padrão do numpy, e a taxa de cache usa o prompt total (entrada + leitura + escrita) no denominador, pelo motivo de <code>input_tokens</code> não incluir o cache.</p>
+<figure class="codigo" data-arquivo="scripts/resumo_custos.py (parte 1 de 2)"><pre><code class="language-python">"""Resume logs/traces.jsonl em dois CSVs para o Power BI: custo por dia/modelo e custo por trace.
+
+Uso: uv run python scripts/resumo_custos.py [--entrada logs/traces.jsonl] [--saida-dir logs]
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+from assistente.observabilidade import ler_traces
+
+
+def percentil(valores: list[float], p: float) -&gt; float:
+    """Percentil por interpolação linear (mesmo método padrão do numpy)."""
+    if not valores:
+        return 0.0
+    v = sorted(valores)
+    posicao = (len(v) - 1) * p / 100
+    baixo = int(posicao)
+    alto = min(baixo + 1, len(v) - 1)
+    return v[baixo] + (v[alto] - v[baixo]) * (posicao - baixo)
+
+
+def _soma(registros: list[dict[str, Any]], campo: str) -&gt; float:
+    return sum(r.get(campo) or 0 for r in registros)
+</code></pre></figure>
+<figure class="codigo" data-arquivo="scripts/resumo_custos.py (parte 2 de 2)"><pre><code class="language-python">def resumir_por_modelo(traces: list[dict[str, Any]]) -&gt; list[dict[str, Any]]:
+    """Uma linha por (dia, modelo), só com spans que são chamadas ao LLM."""
+    grupos: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for r in traces:
+        if r.get("modelo"):
+            grupos[(r["inicio"][:10], r["modelo"])].append(r)
+    linhas = []
+    for (dia, modelo), regs in sorted(grupos.items()):
+        entrada, saida = _soma(regs, "tokens_entrada"), _soma(regs, "tokens_saida")
+        cache_leitura, cache_escrita = _soma(regs, "tokens_cache_leitura"), _soma(regs, "tokens_cache_escrita")
+        total_prompt = entrada + cache_leitura + cache_escrita  # input_tokens vem SEM os tokens de cache
+        latencias = [r["duracao_s"] for r in regs]
+        custo = _soma(regs, "custo_usd")
+        linhas.append({
+            "dia": dia,
+            "modelo": modelo,
+            "chamadas": len(regs),
+            "erros": sum(1 for r in regs if r.get("erro")),
+            "tokens_entrada": int(entrada),
+            "tokens_saida": int(saida),
+            "tokens_cache_leitura": int(cache_leitura),
+            "tokens_cache_escrita": int(cache_escrita),
+            "taxa_cache": round(cache_leitura / total_prompt, 4) if total_prompt else 0.0,
+            "custo_usd": round(custo, 6),
+            "custo_medio_usd": round(custo / len(regs), 6),
+            "latencia_p50_s": round(percentil(latencias, 50), 3),
+            "latencia_p95_s": round(percentil(latencias, 95), 3),
+        })
+    return linhas
+
+
+def resumir_por_trace(traces: list[dict[str, Any]]) -&gt; list[dict[str, Any]]:
+    """Uma linha por trace (uma pergunta do usuário): é aqui que nasce o 'custo por tarefa'."""
+    grupos: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in traces:
+        grupos[r["trace_id"]].append(r)
+    linhas = []
+    for trace_id, regs in grupos.items():
+        raiz = min(regs, key=lambda r: (r.get("parent_id") is not None, r["inicio"]))
+        chamadas = [r for r in regs if r.get("modelo")]
+        linhas.append({
+            "trace_id": trace_id,
+            "inicio": raiz["inicio"],
+            "raiz": raiz["nome"],
+            "duracao_s": raiz["duracao_s"],
+            "chamadas_llm": len(chamadas),
+            "tokens_entrada": int(_soma(chamadas, "tokens_entrada")),
+            "tokens_saida": int(_soma(chamadas, "tokens_saida")),
+            "custo_usd": round(_soma(chamadas, "custo_usd"), 6),
+            "teve_erro": any(r.get("erro") for r in regs),
+        })
+    return sorted(linhas, key=lambda r: r["inicio"])
+
+
+def escrever_csv(caminho: Path, linhas: list[dict[str, Any]]) -&gt; None:
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    if not linhas:
+        caminho.write_text("", encoding="utf-8")
+        return
+    with caminho.open("w", newline="", encoding="utf-8") as arquivo:
+        escritor = csv.DictWriter(arquivo, fieldnames=list(linhas[0]))
+        escritor.writeheader()
+        escritor.writerows(linhas)
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(description="Resume custos e latências a partir dos traces JSONL.")
+    parser.add_argument("--entrada", default="logs/traces.jsonl")
+    parser.add_argument("--saida-dir", default="logs")
+    args = parser.parse_args(argv)
+
+    traces = ler_traces(args.entrada)
+    if not traces:
+        print(f"Nenhum registro em {args.entrada}. Rode o assistente antes.")
+        return 1
+    por_modelo, por_trace = resumir_por_modelo(traces), resumir_por_trace(traces)
+    saida = Path(args.saida_dir)
+    escrever_csv(saida / "custos_por_modelo.csv", por_modelo)
+    escrever_csv(saida / "custos_por_trace.csv", por_trace)
+    custo_total = sum(r["custo_usd"] for r in por_modelo)
+    print(f"{len(traces)} spans, {len(por_trace)} traces, custo total US$ {custo_total:.4f}")
+    print(f"CSVs em {saida}/custos_por_modelo.csv e {saida}/custos_por_trace.csv")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+</code></pre></figure>
+<p>Execute com <code>uv run python scripts/resumo_custos.py</code>. Exemplo de saída dos dois arquivos (gerados a partir de chamadas simuladas, por isso as latências são zero; as suas terão valores reais):</p>
+<figure class="codigo" data-arquivo="logs/custos_por_modelo.csv"><pre><code class="language-text">dia,modelo,chamadas,erros,tokens_entrada,tokens_saida,tokens_cache_leitura,tokens_cache_escrita,taxa_cache,custo_usd,custo_medio_usd,latencia_p50_s,latencia_p95_s
+2026-12-07,claude-haiku-5-5,3,0,3600,450,0,0,0.0,0.000585,0.000195,0.0,0.0
+2026-12-07,claude-opus-5-5,1,0,1200,150,0,0,0.0,0.0078,0.0078,0.0,0.0
+</code></pre></figure>
+<aside class="callout dica"><strong class="callout-titulo">Power BI: separador decimal e fuso</strong>
+<p>O CSV usa ponto decimal. Se o seu Power BI está com a região em português do Brasil, importe com <em>Transformar dados</em> e defina a localidade da coluna (<em>Usar a localidade</em>, inglês dos Estados Unidos) antes de converter para número, ou os custos viram texto. O campo <code>dia</code> é a data em <strong>UTC</strong>: uma pergunta feita às 22h em São Paulo já é 01h do dia seguinte em UTC. Se o fechamento diário importa, converta o <code>inicio</code> para o fuso do negócio na consulta.</p></aside>
+
+<h3>Roteamento: roteador.py e seus testes</h3>
+<p>As regras são propositalmente transparentes: uma tabela de padrões com pesos, sem acentos e sem diferença de caixa, e um limiar. <code>pontuar_pergunta</code> devolve também <em>quais</em> sinais dispararam, para você depurar uma decisão estranha em vez de adivinhar. <code>perguntar_roteado</code> acrescenta a cascata: se o modelo pequeno terminar com erro, escala uma vez para o grande e <strong>soma os custos das duas tentativas</strong>. Esquecer essa soma faz o painel mostrar um custo menor que a fatura.</p>
+<figure class="codigo" data-arquivo="src/assistente/roteador.py (parte 1 de 3)"><pre><code class="language-python">"""Roteamento de modelos pela complexidade da pergunta (Dia 11).
+
+Regra simples e transparente de propósito: antes de trocar por um classificador treinado ou por um
+LLM roteador, meça se esta regra já paga a conta contra a alternativa mais barata de todas
+(UM modelo só, com effort menor).
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import replace
+
+from assistente.agente_sql import RespostaDados, perguntar_dados
+from assistente.config import MODELO_GRANDE, MODELO_PEQUENO
+from assistente.observabilidade import rastrear, span
+
+# padrão (sem acentos, minúsculo) -&gt; peso. Cada padrão conta no máximo uma vez.
+SINAIS_DE_COMPLEXIDADE: dict[str, int] = {
+    r"\bpor ?que\b|\bcausa\b|\bmotivo\b|\bexplique\b": 3,                    # raciocínio causal
+    r"\bretencao\b|\bcohort\b|\bcoorte\b|\brecompra\b|\bchurn\b|\bltv\b": 3,  # lógica de coorte
+    r"\bcompar\w+|\bversus\b|\bvs\b|\bdiferenca\b": 2,
+    r"\btendencia\b|\bcrescimento\b|\bvariacao\b|\bqueda\b|\bsazonal\w*": 2,  # séries temporais
+    r"\bpercentil\b|\bmediana\b|\bdesvio\b|\bcorrelacao\b|\bmedia movel\b": 2,
+    r"\bacumulad\w+|\bparticipacao\b|\bproporcao\b|\bpercentual\b": 1,
+}
+LIMIAR_MODELO_GRANDE = 3
+LIMITE_PALAVRAS_PERGUNTA_LONGA = 25
+</code></pre></figure>
+<figure class="codigo" data-arquivo="src/assistente/roteador.py (parte 2 de 3)"><pre><code class="language-python">def _normalizar(texto: str) -&gt; str:
+    sem_acento = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode("ascii")
+    return sem_acento.lower()
+
+
+def pontuar_pergunta(pergunta: str) -&gt; tuple[int, list[str]]:
+    """Devolve (pontuação, sinais encontrados). Útil para depurar uma decisão estranha."""
+    texto = _normalizar(pergunta)
+    pontos, sinais = 0, []
+    for padrao, peso in SINAIS_DE_COMPLEXIDADE.items():
+        if re.search(padrao, texto):
+            pontos += peso
+            sinais.append(padrao)
+    if len(texto.split()) &gt; LIMITE_PALAVRAS_PERGUNTA_LONGA:
+        pontos += 1
+        sinais.append("pergunta_longa")
+    return pontos, sinais
+
+
+def escolher_modelo(pergunta: str) -&gt; str:
+    """Modelo pequeno para perguntas simples; grande quando a pontuação passa do limiar."""
+    pontos, _ = pontuar_pergunta(pergunta)
+    return MODELO_GRANDE if pontos &gt;= LIMIAR_MODELO_GRANDE else MODELO_PEQUENO
+</code></pre></figure>
+<figure class="codigo" data-arquivo="src/assistente/roteador.py (parte 3 de 3)"><pre><code class="language-python">@rastrear("roteador.perguntar")
+def perguntar_roteado(pergunta: str) -&gt; RespostaDados:
+    """Roteia e, se o modelo pequeno falhar (erro), escala UMA vez para o grande.
+
+    Limite honesto: só pega falha declarada. SQL válido porém errado passa batido; quem pega é o eval.
+    """
+    modelo = escolher_modelo(pergunta)
+    primeira = perguntar_dados(pergunta, modelo=modelo)
+    if not primeira.erro or modelo == MODELO_GRANDE:
+        return primeira
+    with span("roteador.escalada", de=modelo, para=MODELO_GRANDE, motivo=primeira.erro[:120]):
+        segunda = perguntar_dados(pergunta, modelo=MODELO_GRANDE)
+    # A tentativa fracassada também custou dinheiro e tempo: some tudo, senão o custo fica subestimado.
+    return replace(
+        segunda,
+        custo_usd=primeira.custo_usd + segunda.custo_usd,
+        tokens_entrada=primeira.tokens_entrada + segunda.tokens_entrada,
+        tokens_saida=primeira.tokens_saida + segunda.tokens_saida,
+        latencia_s=primeira.latencia_s + segunda.latencia_s,
+    )
+</code></pre></figure>
+<figure class="codigo" data-arquivo="tests/test_roteador.py"><pre><code class="language-python">"""Testes offline do roteador: regras puras e cascata com um agente falso."""
+import pytest
+
+from assistente import roteador
+from assistente.agente_sql import RespostaDados
+from assistente.config import MODELO_GRANDE, MODELO_PEQUENO
+from assistente.observabilidade import ler_traces
+from assistente.roteador import escolher_modelo
+
+
+@pytest.mark.parametrize("pergunta, esperado", [
+    ("Qual foi a receita total em novembro?", MODELO_PEQUENO),
+    ("Qual categoria teve a maior variação de receita?", MODELO_PEQUENO),            # 2 pontos: abaixo do limiar
+    ("POR QUÊ a receita caiu em novembro em comparação com outubro?", MODELO_GRANDE),  # acento e caixa não importam
+    ("Qual a retenção de clientes por coorte de cadastro?", MODELO_GRANDE),
+])
+def test_escolher_modelo(pergunta, esperado):
+    assert escolher_modelo(pergunta) == esperado
+
+
+def resposta(custo: float, erro: str | None = None) -&gt; RespostaDados:
+    return RespostaDados(resposta="ok", sql="SELECT 1", custo_usd=custo, tokens_entrada=100, tokens_saida=10,
+                         latencia_s=1.0, erro=erro)
+
+
+def test_cascata_escala_uma_vez_e_soma_os_custos(monkeypatch):
+    chamadas = []
+
+    def agente_falso(pergunta, *, modelo):
+        chamadas.append(modelo)
+        return resposta(0.001, erro="SQL inválido") if modelo == MODELO_PEQUENO else resposta(0.020)
+
+    monkeypatch.setattr(roteador, "perguntar_dados", agente_falso)
+    final = roteador.perguntar_roteado("Qual foi a receita total?")
+    assert chamadas == [MODELO_PEQUENO, MODELO_GRANDE]
+    assert final.erro is None and final.custo_usd == pytest.approx(0.021)
+    assert final.tokens_entrada == 200 and final.latencia_s == 2.0
+    nomes = [r["nome"] for r in ler_traces()]
+    assert "roteador.escalada" in nomes and nomes[-1] == "roteador.perguntar"
+
+
+def test_cascata_nao_escala_quando_o_pequeno_acerta(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(roteador, "perguntar_dados",
+                        lambda pergunta, *, modelo: chamadas.append(modelo) or resposta(0.001))
+    roteador.perguntar_roteado("Qual foi a receita total?")
+    assert chamadas == [MODELO_PEQUENO]
+</code></pre></figure>
+<aside class="callout aviso"><strong class="callout-titulo">O que a cascata não pega</strong>
+<p>Ela reage a erro declarado (SQL inválido, exceção, estouro de iterações). Um SQL que roda e responde a pergunta errada passa direto, e só o eval percebe. Por isso o roteador não vale por si: vale se, no seu eval, ele empata em acurácia com o modelo grande.</p></aside>
+
+<h3>Prompt caching: o experimento que mede de verdade</h3>
+<p>O script faz três perguntas seguidas com o mesmo prefixo grande (system v3 + schema + glossário) e imprime o que a API reporta. Rode três cenários, um de cada vez. <code>--sem-cache</code> é a linha de base. O padrão liga o cache. <code>--quebrar</code> coloca um horário no começo do <code>system</code> para você <em>ver</em> o inimigo clássico derrubando o cache. Antes das chamadas, o script usa <code>count_tokens</code> (não gera texto) para avisar se o prefixo é pequeno demais para cachear.</p>
+<aside class="callout custo"><strong class="callout-titulo">Custo</strong>
+<p>Cada cenário faz 3 chamadas com o modelo pequeno e <code>effort</code> baixo: da ordem de frações de centavo. O que dá custo é rodar em laço ou com o modelo grande. Os evals do CI (adiante) fazem dezenas de chamadas por execução, e cada execução refaz consultas de referência no BigQuery se o <code>evals/cache_referencia.json</code> não estiver versionado.</p></aside>
+<figure class="codigo" data-arquivo="scripts/experimento_cache.py (parte 1 de 2)"><pre><code class="language-python">"""Experimento de prompt caching: mede cache_read_input_tokens na prática.
+
+CUSTA DINHEIRO (centavos, com o modelo pequeno). Três cenários, rode um de cada vez:
+  uv run python scripts/experimento_cache.py               # com cache: 1ª escreve, 2ª e 3ª leem
+  uv run python scripts/experimento_cache.py --sem-cache   # linha de base: sem cache_control
+  uv run python scripts/experimento_cache.py --quebrar     # inimigo: horário no começo do system
+"""
+from __future__ import annotations
+
+import argparse
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import anthropic
+from dotenv import load_dotenv
+
+from assistente.config import MODELO_PEQUENO
+from assistente.llm import custo_usd
+from assistente.prompts import montar_system
+
+PERGUNTAS = [
+    "Qual foi a receita total do último mês completo?",
+    "Quantos pedidos foram cancelados no último mês completo?",
+    "Qual categoria vendeu mais itens no último mês completo?",
+]
+MINIMO_CONSERVADOR = 4096  # o mínimo cacheável varia por modelo: confira na documentação de prompt caching
+</code></pre></figure>
+<figure class="codigo" data-arquivo="scripts/experimento_cache.py (parte 2 de 2)"><pre><code class="language-python">def montar_prefixo(quebrar: bool = False) -&gt; str:
+    """System prompt + schema + glossário: o bloco grande e ESTÁVEL que vale a pena cachear."""
+    arquivos = [Path("docs/schema_thelook.md"), Path("docs/glossario_negocio.md")]
+    partes = [montar_system("v3")] + [a.read_text(encoding="utf-8") for a in arquivos if a.exists()]
+    prefixo = "\n\n".join(partes)
+    if quebrar:
+        # Inimigo clássico do cache: qualquer byte que muda ANTES do trecho estável invalida o prefixo.
+        prefixo = f"Instante da consulta: {time.time()}\n\n" + prefixo
+    return prefixo
+
+
+def medir(cliente: Any, modelo: str, gerar_system: Callable[[], str], *, com_cache: bool) -&gt; list[dict[str, Any]]:
+    """Faz uma chamada por pergunta e anota o que a API reporta em `usage`."""
+    linhas = []
+    for numero, pergunta in enumerate(PERGUNTAS, start=1):
+        argumentos: dict[str, Any] = {
+            "model": modelo,
+            "max_tokens": 300,
+            "system": gerar_system(),
+            "messages": [{"role": "user", "content": pergunta}],
+            "output_config": {"effort": "low"},
+        }
+        if com_cache:
+            argumentos["cache_control"] = {"type": "ephemeral"}  # cacheia até o último bloco cacheável
+        inicio = time.perf_counter()
+        resposta = cliente.messages.create(**argumentos)
+        latencia = time.perf_counter() - inicio
+        uso = resposta.usage
+        leitura = uso.cache_read_input_tokens or 0
+        escrita = uso.cache_creation_input_tokens or 0
+        linhas.append({
+            "chamada": numero,
+            "entrada": uso.input_tokens,  # só os tokens NÃO cacheados
+            "cache_leitura": leitura,
+            "cache_escrita": escrita,
+            "saida": uso.output_tokens,
+            "latencia_s": round(latencia, 2),
+            "custo_usd": round(custo_usd(modelo, uso.input_tokens, uso.output_tokens, leitura, escrita), 6),
+        })
+    return linhas
+
+
+def imprimir(linhas: list[dict[str, Any]]) -&gt; None:
+    cabecalho = list(linhas[0])
+    print(" | ".join(f"{c:&gt;13}" for c in cabecalho))
+    for linha in linhas:
+        print(" | ".join(f"{linha[c]:&gt;13}" for c in cabecalho))
+    print(f"custo total: US$ {sum(l['custo_usd'] for l in linhas):.6f}")
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(description="Mede prompt caching com a API real (gasta centavos).")
+    parser.add_argument("--modelo", default=MODELO_PEQUENO)
+    parser.add_argument("--sem-cache", action="store_true", help="não envia cache_control (linha de base)")
+    parser.add_argument("--quebrar", action="store_true", help="coloca um horário no início do system")
+    args = parser.parse_args(argv)
+
+    load_dotenv()
+    cliente = anthropic.Anthropic()
+    prefixo = montar_prefixo(args.quebrar)
+    # count_tokens não gera texto nem cobra: serve para saber se o prefixo passa do mínimo cacheável.
+    tamanho = cliente.messages.count_tokens(
+        model=args.modelo, system=prefixo, messages=[{"role": "user", "content": "oi"}]
+    ).input_tokens
+    print(f"Prefixo com cerca de {tamanho} tokens.")
+    if tamanho &lt; MINIMO_CONSERVADOR:
+        print(f"AVISO: abaixo de {MINIMO_CONSERVADOR}; em alguns modelos isso fica abaixo do mínimo cacheável e "
+              "cache_read_input_tokens será 0 mesmo com tudo certo. Aumente docs/ ou use outro modelo.")
+    linhas = medir(cliente, args.modelo, lambda: montar_prefixo(args.quebrar), com_cache=not args.sem_cache)
+    imprimir(linhas)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+</code></pre></figure>
+<p>O padrão esperado, antes de você medir: no cenário com cache, a 1ª chamada tem <code>cache_escrita</code> alto e <code>cache_leitura</code> zero; a 2ª e a 3ª têm <code>cache_leitura</code> alto e <code>entrada</code> pequena (só a pergunta). No cenário <code>--quebrar</code>, as três chamadas escrevem e nenhuma lê. Se tudo ficar em zero, veja a primeira armadilha. Para ligar o cache no <code>chamar_llm</code> de verdade, acrescente ao dicionário de argumentos da sua chamada (e deixe uma chave para desligar nos testes A/B):</p>
+<figure class="codigo" data-arquivo="src/assistente/llm.py (dentro de chamar_llm, antes do client.messages.create)"><pre><code class="language-python">if os.getenv("CACHE_PROMPT", "1") == "1":  # CACHE_PROMPT=0 desliga, para comparar com e sem
+    argumentos["cache_control"] = {"type": "ephemeral"}  # cacheia o prefixo estável
+</code></pre></figure>
+
+<h3>O portão de qualidade: limiar.json, portao_qualidade.py e testes</h3>
+<p>O limiar é um arquivo versionado: mudar o nível de exigência passa por code review, como qualquer decisão de engenharia. Comece perto do que você mede hoje, menos uma margem de ruído, e não no número que gostaria de ter.</p>
+<figure class="codigo" data-arquivo="evals/limiar.json"><pre><code class="language-json">{
+  "acuracia_minima": 0.70,
+  "acuracia_minima_por_tipo": {
+    "agregacao": 0.80,
+    "join": 0.60,
+    "temporal": 0.60
+  },
+  "queda_maxima_vs_base": 0.05,
+  "custo_maximo_por_pergunta_usd": 0.10,
+  "latencia_p95_maxima_s": 40
+}
+</code></pre></figure>
+<p>O script separa duas funções: <code>ler_metricas</code> extrai os números do JSON do eval e <code>avaliar</code> devolve a lista de violações. A primeira tolera nomes de chave um pouco diferentes (<code>acuracia_geral</code>, <code>acuracia</code>) e recalcula a partir da lista de perguntas quando o agregado não existe, porque o formato exato do seu <code>rodar_evals.py</code> é decisão sua: abra um JSON de <code>evals/resultados/</code> e ajuste a função se os nomes forem outros.</p>
+<figure class="codigo" data-arquivo="scripts/portao_qualidade.py (parte 1 de 2)"><pre><code class="language-python">"""Portão de qualidade do CI: sai com código != 0 se o eval violar evals/limiar.json.
+
+Códigos de saída: 0 = aprovado; 1 = reprovado (métrica abaixo do limiar); 2 = não deu para avaliar
+(sem resultado, JSON ilegível). Sem resultado NÃO é aprovação: o portão falha fechado.
+
+Uso: python scripts/portao_qualidade.py --limiar evals/limiar.json [--resultado ARQ | --resultados DIR] [--base ARQ]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def _primeiro(dados: dict[str, Any], *chaves: str) -&gt; Any:
+    for chave in chaves:
+        if dados.get(chave) is not None:
+            return dados[chave]
+    return None
+
+
+def ler_metricas(dados: dict[str, Any]) -&gt; dict[str, Any]:
+    """Extrai as métricas do JSON de resultados do eval, tolerando nomes de chave um pouco diferentes.
+
+    Se o seu rodar_evals.py (Dia 4) grava outros nomes, ajuste AQUI (ou grave estes nomes lá).
+    """
+    acuracia = _primeiro(dados, "acuracia_geral", "acuracia", "accuracy")
+    por_tipo = _primeiro(dados, "acuracia_por_tipo", "por_tipo") or {}
+    itens = _primeiro(dados, "resultados", "perguntas") or []
+    if acuracia is None and itens:  # plano B: recalcula a partir da lista de perguntas
+        acertos = [bool(i.get("correto", i.get("ok"))) for i in itens]
+        acuracia = sum(acertos) / len(acertos)
+        por_tipo = {}
+        for tipo in {i.get("tipo") for i in itens if i.get("tipo")}:
+            do_tipo = [bool(i.get("correto", i.get("ok"))) for i in itens if i.get("tipo") == tipo]
+            por_tipo[tipo] = sum(do_tipo) / len(do_tipo)
+    return {
+        "acuracia": acuracia,
+        "por_tipo": por_tipo,
+        "custo_por_pergunta_usd": _primeiro(dados, "custo_por_pergunta_usd", "custo_por_pergunta"),
+        "latencia_p95_s": _primeiro(dados, "latencia_p95_s", "p95_s", "p95"),
+    }
+</code></pre></figure>
+<figure class="codigo" data-arquivo="scripts/portao_qualidade.py (parte 2 de 2)"><pre><code class="language-python">def avaliar(metricas: dict[str, Any], limiar: dict[str, Any], base: dict[str, Any] | None = None) -&gt; list[str]:
+    """Devolve a lista de violações (vazia = aprovado)."""
+    violacoes: list[str] = []
+    acuracia = metricas["acuracia"]
+    if acuracia is None:
+        return ["resultado sem acurácia: não dá para avaliar"]
+
+    minima = limiar.get("acuracia_minima")
+    if minima is not None and acuracia &lt; minima:
+        violacoes.append(f"acurácia geral {acuracia:.1%} abaixo do mínimo {minima:.1%}")
+
+    for tipo, minimo_tipo in limiar.get("acuracia_minima_por_tipo", {}).items():
+        valor = metricas["por_tipo"].get(tipo)
+        if valor is None:
+            violacoes.append(f"tipo '{tipo}' ausente no resultado (o eval deixou de cobrir esse tipo?)")
+        elif valor &lt; minimo_tipo:
+            violacoes.append(f"acurácia em '{tipo}' {valor:.1%} abaixo do mínimo {minimo_tipo:.1%}")
+
+    if base is not None and base.get("acuracia") is not None and "queda_maxima_vs_base" in limiar:
+        queda = base["acuracia"] - acuracia
+        if queda &gt; limiar["queda_maxima_vs_base"]:
+            violacoes.append(f"queda de {queda:.1%} contra a base ({base['acuracia']:.1%}) passa do limite")
+
+    for chave, limite_chave, rotulo in (
+        ("custo_por_pergunta_usd", "custo_maximo_por_pergunta_usd", "custo por pergunta"),
+        ("latencia_p95_s", "latencia_p95_maxima_s", "latência p95"),
+    ):
+        valor, limite = metricas.get(chave), limiar.get(limite_chave)
+        if limite is not None and valor is not None and valor &gt; limite:
+            violacoes.append(f"{rotulo} {valor:.3f} acima do máximo {limite}")
+    return violacoes
+
+
+def resultado_mais_recente(diretorio: Path) -&gt; Path | None:
+    # Os nomes começam por AAAA-MM-DD_HHMMSS, então a ordem alfabética é a ordem cronológica.
+    arquivos = sorted(diretorio.glob("*.json"))
+    return arquivos[-1] if arquivos else None
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(description="Portão de qualidade dos evals.")
+    parser.add_argument("--limiar", default="evals/limiar.json")
+    parser.add_argument("--resultado", help="arquivo JSON de resultados")
+    parser.add_argument("--resultados", default="evals/resultados", help="pasta; usa o arquivo mais recente")
+    parser.add_argument("--base", help="resultado de referência (ex.: o último aprovado no main)")
+    args = parser.parse_args(argv)
+
+    try:
+        limiar = json.loads(Path(args.limiar).read_text(encoding="utf-8"))
+        arquivo = Path(args.resultado) if args.resultado else resultado_mais_recente(Path(args.resultados))
+        if arquivo is None or not arquivo.exists():
+            print("PORTÃO: nenhum arquivo de resultado encontrado.", file=sys.stderr)
+            return 2
+        metricas = ler_metricas(json.loads(arquivo.read_text(encoding="utf-8")))
+        base = ler_metricas(json.loads(Path(args.base).read_text(encoding="utf-8"))) if args.base else None
+    except (OSError, json.JSONDecodeError) as erro:
+        print(f"PORTÃO: não consegui ler os arquivos ({erro}).", file=sys.stderr)
+        return 2
+
+    violacoes = avaliar(metricas, limiar, base)
+    print(f"PORTÃO: {arquivo.name} | acurácia = {metricas['acuracia']}")
+    if violacoes:
+        for v in violacoes:
+            print(f"  REPROVADO: {v}")
+        return 1
+    print("  APROVADO")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+</code></pre></figure>
+<figure class="codigo" data-arquivo="tests/test_portao.py"><pre><code class="language-python">"""Testes offline do portão de qualidade: o CI só funciona se o portão realmente reprova."""
+import json
+
+import pytest
+
+LIMIAR = {
+    "acuracia_minima": 0.70,
+    "acuracia_minima_por_tipo": {"join": 0.60},
+    "queda_maxima_vs_base": 0.05,
+    "custo_maximo_por_pergunta_usd": 0.10,
+}
+
+
+@pytest.fixture
+def portao(carregar_script):
+    return carregar_script("portao_qualidade")
+
+
+def metricas(portao, **dados):
+    return portao.ler_metricas(dados)
+
+
+def test_ler_metricas_aceita_nomes_alternativos_e_recalcula_da_lista(portao):
+    assert metricas(portao, acuracia=0.8)["acuracia"] == 0.8
+    m = metricas(portao, resultados=[{"tipo": "join", "correto": True}, {"tipo": "join", "correto": False},
+                                     {"tipo": "filtro", "correto": True}, {"tipo": "filtro", "correto": True}])
+    assert m["acuracia"] == 0.75 and m["por_tipo"] == {"join": 0.5, "filtro": 1.0}
+
+
+def test_aprova_quando_tudo_esta_dentro(portao):
+    m = metricas(portao, acuracia_geral=0.78, acuracia_por_tipo={"join": 0.65}, custo_por_pergunta_usd=0.03)
+    assert portao.avaliar(m, LIMIAR) == []
+
+
+def test_reprova_por_acuracia_geral_por_tipo_custo_e_queda(portao):
+    m = metricas(portao, acuracia_geral=0.60, acuracia_por_tipo={"join": 0.40}, custo_por_pergunta_usd=0.50)
+    base = metricas(portao, acuracia_geral=0.75)
+    motivos = " | ".join(portao.avaliar(m, LIMIAR, base))
+    assert "acurácia geral" in motivos and "'join'" in motivos
+    assert "custo por pergunta" in motivos and "queda" in motivos
+
+
+def test_tipo_que_sumiu_do_eval_reprova(portao):
+    m = metricas(portao, acuracia_geral=0.9, acuracia_por_tipo={})
+    assert any("ausente" in v for v in portao.avaliar(m, LIMIAR))
+
+
+def test_sem_acuracia_nao_e_aprovacao(portao):
+    assert portao.avaliar(metricas(portao), LIMIAR)
+
+
+def escrever(tmp_path, nome, dados):
+    caminho = tmp_path / nome
+    caminho.write_text(json.dumps(dados), encoding="utf-8")
+    return caminho
+
+
+def test_codigos_de_saida_do_main(portao, tmp_path):
+    limiar = escrever(tmp_path, "limiar.json", LIMIAR)
+    bom = escrever(tmp_path, "bom.json", {"acuracia_geral": 0.8, "acuracia_por_tipo": {"join": 0.7}})
+    ruim = escrever(tmp_path, "ruim.json", {"acuracia_geral": 0.5, "acuracia_por_tipo": {"join": 0.7}})
+    assert portao.main(["--limiar", str(limiar), "--resultado", str(bom)]) == 0
+    assert portao.main(["--limiar", str(limiar), "--resultado", str(ruim)]) == 1
+    assert portao.main(["--limiar", str(limiar), "--resultados", str(tmp_path / "pasta_vazia")]) == 2
+    quebrado = tmp_path / "quebrado.json"
+    quebrado.write_text("{ isto nao e json", encoding="utf-8")
+    assert portao.main(["--limiar", str(limiar), "--resultado", str(quebrado)]) == 2
+
+
+def test_usa_o_resultado_mais_recente_da_pasta(portao, tmp_path):
+    limiar = escrever(tmp_path, "limiar.json", LIMIAR)
+    pasta = tmp_path / "resultados"
+    pasta.mkdir()
+    escrever(pasta, "2026-12-01_100000_v3_haiku.json", {"acuracia_geral": 0.9, "acuracia_por_tipo": {"join": 0.9}})
+    escrever(pasta, "2026-12-02_100000_v3_haiku.json", {"acuracia_geral": 0.5, "acuracia_por_tipo": {"join": 0.9}})
+    assert portao.main(["--limiar", str(limiar), "--resultados", str(pasta)]) == 1  # o do dia 02 é pior
+</code></pre></figure>
+<p>Um portão que nunca reprova não é portão. Teste a reprovação na prática: com um resultado ruim (acurácia geral 63%, <code>join</code> 40%, <code>temporal</code> 50%), a saída e o código de saída são estes:</p>
+<figure class="codigo" data-arquivo="terminal"><pre><code class="language-text">$ uv run python scripts/portao_qualidade.py --limiar evals/limiar.json --resultado evals/resultados/ruim.json
+PORTÃO: ruim.json | acurácia = 0.63
+  REPROVADO: acurácia geral 63.0% abaixo do mínimo 70.0%
+  REPROVADO: acurácia em 'join' 40.0% abaixo do mínimo 60.0%
+  REPROVADO: acurácia em 'temporal' 50.0% abaixo do mínimo 60.0%
+$ echo $?          # no PowerShell: $LASTEXITCODE
+1
+
+$ uv run python scripts/portao_qualidade.py --resultados pasta-que-nao-existe
+PORTÃO: nenhum arquivo de resultado encontrado.
+$ echo $?
+2
+</code></pre></figure>
+
+<h3>O workflow do GitHub Actions: evals.yml</h3>
+<p>Dois jobs. O primeiro roda os testes offline (sem custo) e o segundo, que só começa se o primeiro passar, roda os evals e o portão. Pontos para ler com atenção: <code>permissions</code> mínimas no topo e <code>id-token: write</code> só no job que precisa; <code>concurrency</code> cancela a execução antiga do mesmo PR (menos gasto); a condição <code>if</code> pula o job de evals em PR de fork, que não recebe segredos; e o upload dos resultados com <code>if: always()</code>, para você poder inspecionar um eval reprovado.</p>
+<figure class="codigo" data-arquivo=".github/workflows/evals.yml"><pre><code class="language-yaml">name: evals
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "evals/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/evals.yml"
+  workflow_dispatch:
+
+# Permissão mínima por padrão; o job de evals pede id-token por conta própria.
+permissions:
+  contents: read
+
+# Um PR novo cancela a execução anterior do mesmo PR: evita pagar API à toa.
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    name: Testes offline (sem custo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest -q
+
+  evals:
+    name: Evals com LLM e BigQuery (gasta dinheiro)
+    needs: testes
+    # PR vindo de fork não recebe secrets; sem esta guarda o job falharia por falta de chave.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write   # necessário para o Workload Identity Federation (login no GCP sem chave JSON)
+    env:
+      GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+
+      - name: Login no GCP via Workload Identity Federation
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_EVAL_SA }}
+
+      - name: Rodar evals (modelo pequeno, split dev)
+        run: uv run python -m evals.rodar_evals --prompt v3 --modelo claude-haiku-5-5 --limite 30 --split dev
+
+      - name: Portão de qualidade
+        run: uv run python scripts/portao_qualidade.py --limiar evals/limiar.json --resultados evals/resultados
+
+      - name: Guardar resultados
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: resultados-evals
+          path: evals/resultados/
+          if-no-files-found: ignore
+</code></pre></figure>
+<p>As versões das actions foram conferidas pela API do GitHub na data de escrita deste material; confira as mais recentes antes de fixar. A chave <code>ANTHROPIC_API_KEY</code> vai em <em>Settings, Secrets and variables, Actions, Secrets</em>. Os valores não secretos (<code>GCP_PROJECT</code>, <code>GCP_WIF_PROVIDER</code>, <code>GCP_EVAL_SA</code>) vão em <em>Variables</em>.</p>
+
+<h3>Login no GCP sem chave JSON: Workload Identity Federation</h3>
+<p>Este script (PowerShell) cria a conta de serviço do CI com o papel mínimo (<code>roles/bigquery.jobUser</code>, os evals só consultam o dataset público), um pool e um provedor OIDC do GitHub <strong>travado no seu repositório</strong> pela <code>attribute-condition</code> (sem ela, qualquer repositório do GitHub poderia tentar assumir a identidade) e a permissão para as execuções <em>desse</em> repositório assumirem a conta. As duas últimas linhas imprimem os valores que vão para as variáveis do GitHub. Confirme as flags com <code>gcloud iam workload-identity-pools create-oidc --help</code> na sua versão do gcloud, e troque <code>SEU_PROJECT_ID</code> e <code>SEU_USUARIO_GITHUB</code>.</p>
+<figure class="codigo" data-arquivo="scripts/gcp/wif-github.ps1"><pre><code class="language-powershell"># Workload Identity Federation: o GitHub Actions entra no GCP SEM chave JSON.
+$PROJECT        = "SEU_PROJECT_ID"
+$PROJECT_NUMBER = gcloud projects describe $PROJECT --format "value(projectNumber)"
+$REPO           = "SEU_USUARIO_GITHUB/assistente-analitico-ia"
+$SA_EVAL        = "evals-ci"
+$SA_EVAL_EMAIL  = "$SA_EVAL@$PROJECT.iam.gserviceaccount.com"
+
+gcloud services enable iamcredentials.googleapis.com sts.googleapis.com
+
+# Conta de serviço do CI: só roda consultas (os evals leem o dataset público)
+gcloud iam service-accounts create $SA_EVAL --display-name "Evals no GitHub Actions"
+gcloud projects add-iam-policy-binding $PROJECT --member "serviceAccount:$SA_EVAL_EMAIL" --role "roles/bigquery.jobUser"
+
+# Pool + provedor OIDC do GitHub, travado no SEU repositório (sem a condição, qualquer repo do GitHub poderia tentar)
+gcloud iam workload-identity-pools create github --location global --display-name "GitHub Actions"
+gcloud iam workload-identity-pools providers create-oidc github-oidc `
+  --location global `
+  --workload-identity-pool github `
+  --display-name "GitHub OIDC" `
+  --issuer-uri "https://token.actions.githubusercontent.com" `
+  --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository" `
+  --attribute-condition "assertion.repository == '$REPO'"
+
+# Deixa as execuções DESTE repositório assumirem a conta de serviço
+gcloud iam service-accounts add-iam-policy-binding $SA_EVAL_EMAIL `
+  --role "roles/iam.workloadIdentityUser" `
+  --member "principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
+
+# Estes dois valores vão para Settings &gt; Secrets and variables &gt; Actions &gt; Variables (GCP_WIF_PROVIDER e GCP_EVAL_SA)
+gcloud iam workload-identity-pools providers describe github-oidc --location global --workload-identity-pool github --format "value(name)"
+Write-Output $SA_EVAL_EMAIL
+</code></pre></figure>
+
+<h3>Opcional: o mesmo span no Langfuse</h3>
+<p>Se quiser uma interface, o menor passo é decorar uma função com <code>observe(as_type="generation")</code> e anexar modelo, tokens e custo. Configure <code>LANGFUSE_PUBLIC_KEY</code>, <code>LANGFUSE_SECRET_KEY</code> e o endereço do servidor (confira se a sua versão lê <code>LANGFUSE_BASE_URL</code> ou <code>LANGFUSE_HOST</code>); <code>LANGFUSE_TRACING_ENABLED=false</code> desliga o envio. Sem as chaves, o cliente se desativa e avisa em vez de falhar.</p>
+<figure class="codigo" data-arquivo="src/assistente/langfuse_opcional.py"><pre><code class="language-python">"""OPCIONAL (Dia 11). A API do Langfuse muda rápido: confira a documentação da sua versão.
+Verificado offline na versão 5.3 (com LANGFUSE_TRACING_ENABLED=false); NÃO testado contra um servidor."""
+from langfuse import get_client, observe
+
+from assistente.llm import chamar_llm
+
+
+@observe(as_type="generation", name="llm.chamada")
+def chamar_llm_no_langfuse(prompt: str, **kwargs) -&gt; str:
+    resultado = chamar_llm(prompt, **kwargs)
+    # Anexa modelo, tokens e custo à "generation" que o decorator abriu.
+    get_client().update_current_generation(
+        model=resultado.modelo,
+        usage_details={"input": resultado.tokens_entrada, "output": resultado.tokens_saida},
+        cost_details={"total": resultado.custo_usd},
+    )
+    return resultado.texto
+
+
+if __name__ == "__main__":
+    print(chamar_llm_no_langfuse("quanto vendemos?"))
+    get_client().flush()  # envia o que estiver pendente antes de o processo terminar
+</code></pre></figure>
+<p>Os nomes usados existem na versão 5.3. Tutoriais antigos citam <code>start_as_current_span</code> e <code>start_as_current_generation</code>, que não existem nela (o equivalente atual é <code>start_as_current_observation</code>). As chaves de <code>usage_details</code> para tokens de cache variam: veja a documentação.</p>
+</section>
+
+<!-- ============ PRÁTICA ============ -->
+<section class="secao" id="pratica">
+<h2>Prática guiada</h2>
+<p>Siga na ordem, no repositório <code>assistente-analitico-ia</code>. Marque cada passo quando o resultado esperado aparecer. Os passos 1 a 6, 9, 10 e 12 são gratuitos; os passos 7 e 8 gastam centavos; o 11 gasta centavos a cada execução do CI.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d11-t1" data-progress> <strong>Passo 1: branch.</strong> Rode <code>git switch -c dia-11-llmops</code>. Não há dependência nova: o tracing usa só a biblioteca padrão. Confirme com <code>uv run python -c "import assistente.config, assistente.llm"</code> (sem erro).</label></li>
+  <li><label><input type="checkbox" id="d11-t2" data-progress> <strong>Passo 2: crie o <code>observabilidade.py</code></strong> com as três partes. Resultado esperado: <code>uv run python -c "import assistente.observabilidade"</code> sem saída e sem erro.</label></li>
+  <li><label><input type="checkbox" id="d11-t3" data-progress> <strong>Passo 3: testes do tracing.</strong> Crie <code>tests/conftest.py</code> (ou acrescente as fixtures) e <code>tests/test_observabilidade.py</code>. Rode <code>uv run pytest tests/test_observabilidade.py -q</code>. Resultado esperado: <code>12 passed</code>. Como verificar que o teste vale: comente a linha <code>_span_atual.reset(token_span)</code> no <code>finally</code> de <code>span</code> e confirme que algum teste falha; restaure.</label></li>
+  <li><label><input type="checkbox" id="d11-t4" data-progress> <strong>Passo 4: integre.</strong> Decore <code>perguntar_dados</code> com <code>@rastrear("perguntar_dados")</code>, <code>chamar_llm</code> com <code>@rastrear("llm.chamada", llm=True)</code> e envolva o corpo de <code>ferramentas.executar</code> com <code>span</code>. Faça UMA pergunta real pela CLI (<code>uv run python -m assistente.agente_sql "Qual foi a receita total do último mês completo?"</code>, custa centavos). Resultado esperado: <code>logs/traces.jsonl</code> existe, com pelo menos 3 linhas (a chamada ao LLM, a ferramenta e a raiz) e o mesmo <code>trace_id</code> em todas.</label></li>
+  <li><label><input type="checkbox" id="d11-t5" data-progress> <strong>Passo 5: o custo da sua pergunta.</strong> Rode <code>uv run python scripts/resumo_custos.py</code> (crie o arquivo com as duas partes). Resultado esperado: <code>3 spans, 1 traces, custo total US$ 0.0xxx</code> e dois CSVs em <code>logs/</code>. Compare o <code>custo_usd</code> do trace com o <code>custo_usd</code> que a CLI imprime para a resposta: devem coincidir. Se não coincidirem, há chamada ao LLM fora de <code>chamar_llm</code> (veja a armadilha do custo menor que a fatura). Abra <code>custos_por_modelo.csv</code> no Power BI ou no Excel e confirme que os custos são números, não texto (veja o callout do separador decimal).</label></li>
+  <li><label><input type="checkbox" id="d11-t6" data-progress> <strong>Passo 6: roteador.</strong> Crie <code>roteador.py</code> e <code>tests/test_roteador.py</code>. Rode <code>uv run pytest tests/test_roteador.py -q</code>; esperado <code>6 passed</code>. Depois rode <code>pontuar_pergunta</code> sobre 10 perguntas do seu <code>evals/perguntas.jsonl</code> e anote quais iriam para o modelo grande. Alguma decisão parece errada? Ajuste os pesos <em>depois</em> da medição do passo 8, não antes.</label></li>
+  <li><label><input type="checkbox" id="d11-t7" data-progress> <strong>Passo 7: prompt caching, três cenários.</strong> Crie <code>scripts/experimento_cache.py</code>. Rode <code>uv run python scripts/experimento_cache.py --sem-cache</code>, depois sem flag, depois <code>--quebrar</code>, e preencha a tabela abaixo. Resultado esperado: no cenário com cache, <code>cache_leitura</code> maior que zero na 2ª e na 3ª chamada. Se o aviso de prefixo pequeno aparecer, aumente o conteúdo de <code>docs/</code> até passar do mínimo do modelo e repita.</label></li>
+  <li><label><input type="checkbox" id="d11-t8" data-progress> <strong>Passo 8: três configurações de modelo.</strong> Adapte o seu <code>rodar_evals.py</code> para aceitar <code>--modelo roteado</code> (chama <code>perguntar_roteado</code>) e, se o seu <code>perguntar_dados</code> ainda não aceita, um parâmetro <code>effort</code> repassado a <code>chamar_llm</code>. Rode o split dev com: A) Opus, B) Haiku, C) Opus com <code>effort</code> baixo, D) roteado. Preencha a tabela de comparação. Atenção ao custo: A e C gastam mais que B e D; limite a 30 perguntas.</label></li>
+  <li><label><input type="checkbox" id="d11-t9" data-progress> <strong>Passo 9: o portão, localmente.</strong> Crie <code>evals/limiar.json</code>, <code>scripts/portao_qualidade.py</code> e <code>tests/test_portao.py</code> (esperado: <code>7 passed</code>). Rode o portão contra o seu resultado mais recente do Dia 4 e anote o código de saída. Depois copie esse JSON, reduza a acurácia na cópia e confirme saída 1; aponte para uma pasta vazia e confirme saída 2.</label></li>
+  <li><label><input type="checkbox" id="d11-t10" data-progress> <strong>Passo 10: login sem chave e variáveis.</strong> Rode <code>scripts/gcp/wif-github.ps1</code> (ajuste o projeto e o repositório). Cadastre no GitHub os valores impressos como variáveis <code>GCP_WIF_PROVIDER</code> e <code>GCP_EVAL_SA</code>, mais <code>GCP_PROJECT</code>, e o segredo <code>ANTHROPIC_API_KEY</code>. Resultado esperado: as três variáveis e o segredo aparecem em <em>Settings, Secrets and variables, Actions</em>.</label></li>
+  <li><label><input type="checkbox" id="d11-t11" data-progress> <strong>Passo 11: o PR que precisa ficar vermelho.</strong> Crie <code>.github/workflows/evals.yml</code>, faça push da branch e abra um PR. Resultado esperado: o job <em>Testes offline</em> verde. Depois, nessa mesma branch, estrague de propósito o prompt (por exemplo, apague as regras de filtro de status do <code>prompts.py</code>), faça push e confirme que o job de evals fica <strong>vermelho</strong> no passo "Portão de qualidade". Reverta o estrago. Se o portão passou com o prompt estragado, o limiar está frouxo demais ou o eval não está medindo o que você acha.</label></li>
+  <li><label><input type="checkbox" id="d11-t12" data-progress> <strong>Passo 12: suíte completa e commit.</strong> Rode <code>uv run pytest -q</code> e faça o commit sugerido. Resultado esperado: tudo verde. Anote no <code>DIARIO.md</code> o custo por pergunta e o p95 que você mediu.</label></li>
+</ul>
+
+<h3>Tabela 1: prompt caching (preencha com os seus números)</h3>
+<table>
+<thead><tr><th>Cenário</th><th>Chamada</th><th>entrada</th><th>cache_leitura</th><th>cache_escrita</th><th>custo (US$)</th></tr></thead>
+<tbody>
+<tr><td rowspan="3">sem cache</td><td>1</td><td></td><td></td><td></td><td></td></tr>
+<tr><td>2</td><td></td><td></td><td></td><td></td></tr>
+<tr><td>3</td><td></td><td></td><td></td><td></td></tr>
+<tr><td rowspan="3">com cache</td><td>1</td><td></td><td></td><td></td><td></td></tr>
+<tr><td>2</td><td></td><td></td><td></td><td></td></tr>
+<tr><td>3</td><td></td><td></td><td></td><td></td></tr>
+<tr><td rowspan="3">--quebrar</td><td>1</td><td></td><td></td><td></td><td></td></tr>
+<tr><td>2</td><td></td><td></td><td></td><td></td></tr>
+<tr><td>3</td><td></td><td></td><td></td><td></td></tr>
+</tbody>
+</table>
+
+<h3>Tabela 2: roteamento contra modelo único (mesmo split dev, mesmo prompt)</h3>
+<table>
+<thead><tr><th>Configuração</th><th>Acurácia geral</th><th>join</th><th>temporal</th><th>Custo por pergunta (US$)</th><th>Custo por acerto (US$)</th><th>p95 (s)</th></tr></thead>
+<tbody>
+<tr><td>A. Opus, effort padrão</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>B. Haiku, effort padrão</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>C. Opus, effort baixo</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>D. Roteado (regras + cascata)</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+</tbody>
+</table>
+<p>Para decidir, escreva primeiro a margem aceitável (por exemplo, "até 3 pontos abaixo de A") e só depois olhe a tabela. Lembre que 30 perguntas dão uma margem de erro larga: se duas linhas empatam dentro do ruído, escolha a mais simples e mais barata e registre a dúvida.</p>
+</section>
+
+<!-- ============ EXERCÍCIOS ============ -->
+<section class="secao" id="exercicios">
+<h2>Exercícios</h2>
+
+<h3>Quiz</h3>
+
+<div class="quiz" id="d11-q1">
+  <p class="pergunta">Seu serviço tem latência média de 4,9 s e os usuários reclamam de lentidão. Qual métrica explica melhor a reclamação?</p>
+  <button class="opcao" type="button">A média de tokens de saída, porque respostas longas demoram mais.</button>
+  <button class="opcao" type="button" data-correta>O p95 da latência: a média pode esconder uma minoria de requisições muito lentas.</button>
+  <button class="opcao" type="button">O mínimo da latência, que mostra o melhor caso do sistema.</button>
+  <button class="opcao" type="button">A taxa de erro, porque requisição lenta sempre termina em erro.</button>
+  <div class="explicacao">Com 95 respostas de 3 s e 5 de 40 s a média é 4,9 s, mas 1 usuário em 20 espera 40 s. O p95 (ou p99) mostra a cauda. Tokens de saída podem contribuir, mas não é a métrica que revela a distribuição. O mínimo diz o contrário do que você procura. E lentidão não implica erro: com retries do SDK a requisição pode demorar e terminar com sucesso.</div>
+</div>
+
+<div class="quiz" id="d11-q2">
+  <p class="pergunta">Na resposta da API com prompt caching ativo, <code>usage.input_tokens</code> vale 40 e <code>cache_read_input_tokens</code> vale 5.000. Qual o tamanho do prompt processado?</p>
+  <button class="opcao" type="button">40 tokens, porque <code>input_tokens</code> é o total de entrada.</button>
+  <button class="opcao" type="button">5.000 tokens, porque o cache substitui a entrada normal.</button>
+  <button class="opcao" type="button" data-correta>5.040 tokens (mais <code>cache_creation_input_tokens</code>, se houver): <code>input_tokens</code> conta só o que não veio do cache.</button>
+  <button class="opcao" type="button">Não dá para saber, porque a API não informa o tamanho do prompt.</button>
+  <div class="explicacao">O prompt total é <code>input_tokens + cache_read_input_tokens + cache_creation_input_tokens</code>. Quem olha só <code>input_tokens</code> acha que o prompt é minúsculo e subestima o tamanho (e, se calculasse o custo só com esse campo, erraria o gasto). A API informa os três contadores separados justamente porque cada um tem um preço.</div>
+</div>
+
+<div class="quiz" id="d11-q3">
+  <p class="pergunta">Você ligou o cache, mas duas chamadas idênticas seguidas mostram <code>cache_read_input_tokens = 0</code>. Qual é a causa mais provável entre as listadas?</p>
+  <button class="opcao" type="button" data-correta>Há um horário (ou UUID) no começo do <code>system</code>, então o prefixo muda a cada chamada, ou o prefixo é menor que o mínimo cacheável do modelo.</button>
+  <button class="opcao" type="button">O cache só funciona para o modelo grande.</button>
+  <button class="opcao" type="button">O cache só vale para a primeira pergunta de cada dia.</button>
+  <button class="opcao" type="button">A API cacheia apenas a resposta, não o prompt.</button>
+  <div class="explicacao">Cache é match de prefixo exato: qualquer byte diferente antes do ponto de corte invalida tudo. E abaixo do mínimo de tokens a API não cacheia nem avisa. Não existe restrição de modelo grande, nem uma regra de "uma pergunta por dia": o cache vale dentro da janela de validade. O que é cacheado é o processamento do prefixo do prompt, não a resposta.</div>
+</div>
+
+<div class="quiz" id="d11-q4">
+  <p class="pergunta">Para comparar o modelo caro com o barato, qual métrica mais se aproxima da decisão de negócio?</p>
+  <button class="opcao" type="button">Preço por milhão de tokens de entrada de cada um.</button>
+  <button class="opcao" type="button">Custo médio por chamada ao LLM.</button>
+  <button class="opcao" type="button">Latência média por chamada.</button>
+  <button class="opcao" type="button" data-correta>Custo por tarefa concluída corretamente (custo total do período dividido pelo número de respostas certas).</button>
+  <div class="explicacao">O preço por token ignora quantos tokens a tarefa consome e se a resposta serve. O custo por chamada ignora que o agente faz várias chamadas por pergunta. A latência é outra dimensão. Um modelo barato que erra 30% das perguntas, ou que precisa de mais voltas, pode custar mais por acerto que o caro. Por isso o dia mede acurácia, custo e p95 juntos.</div>
+</div>
+
+<div class="quiz" id="d11-q5">
+  <p class="pergunta">Antes de implantar um roteador de modelos, o que um arquiteto deve fazer?</p>
+  <button class="opcao" type="button">Treinar um classificador para decidir o modelo, porque regras simples nunca funcionam.</button>
+  <button class="opcao" type="button" data-correta>Medir, no mesmo conjunto de perguntas, o roteador contra o modelo único (inclusive com <code>effort</code> menor) em acurácia, custo por acerto e p95.</button>
+  <button class="opcao" type="button">Adotar o modelo pequeno para tudo e escalar apenas quando o usuário reclamar.</button>
+  <button class="opcao" type="button">Garantir que o roteador use sempre o modelo grande em perguntas com mais de 10 palavras.</button>
+  <div class="explicacao">O roteador adiciona regras para manter, fragmenta o cache e cria o erro de roteamento. Só se justifica se bater a alternativa mais simples. Treinar classificador antes de medir é complexidade prematura; esperar reclamação não é medição; e a heurística de tamanho da pergunta é um sinal fraco que o próprio eval pode desmentir.</div>
+</div>
+
+<div class="quiz" id="d11-q6">
+  <p class="pergunta">O job de evals do CI não encontrou nenhum arquivo de resultado (o passo anterior falhou em silêncio). Como o portão deve se comportar?</p>
+  <button class="opcao" type="button">Aprovar, porque não há nada que viole o limiar.</button>
+  <button class="opcao" type="button">Aprovar com aviso, para não travar o desenvolvimento.</button>
+  <button class="opcao" type="button" data-correta>Reprovar (falhar fechado) com um código de saída distinto, porque "não consegui avaliar" não é "avaliei e passou".</button>
+  <button class="opcao" type="button">Repetir o eval automaticamente até aparecer um resultado.</button>
+  <div class="explicacao">Um portão que aprova na ausência de dados deixa passar justamente o caso em que a infraestrutura de avaliação quebrou. Nosso script devolve 2 para "não deu para avaliar" e 1 para "avaliei e reprovou", o que ajuda a distinguir problema de qualidade de problema de pipeline. Repetir sem limite gasta dinheiro e mascara a falha.</div>
+</div>
+
+<h3>Exercícios práticos</h3>
+
+<article class="exercicio" id="d11-ex1">
+  <header><span class="nivel basico">Básico</span><h4>Leia os traces sem ferramenta nenhuma</h4><span class="tempo">25 min</span></header>
+  <p>Usando só <code>ler_traces</code> e a biblioteca padrão, escreva um script que, a partir de <code>logs/traces.jsonl</code>: (a) encontre os 3 traces mais caros; (b) imprima, para cada um, a árvore de spans indentada pela profundidade; (c) calcule o p95 da duração dos spans <code>llm.chamada</code>.</p>
+  <ul class="criterios">
+    <li>Spans sem LLM não quebram a soma de custo (o campo vem <code>null</code>).</li>
+    <li>O pai aparece antes dos filhos, mesmo que o arquivo grave o filho primeiro.</li>
+    <li>Com menos de 2 chamadas ao LLM, o p95 é simplesmente omitido (sem exceção).</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>O arquivo grava cada span quando ele <em>fecha</em>, então o filho vem antes do pai. Ordene por <code>inicio</code> e, em empate (relógios têm resolução finita), pela profundidade. Para a profundidade, suba pelos <code>parent_id</code> até não achar mais o pai no mesmo trace. Para o percentil, <code>statistics.quantiles(dados, n=20, method="inclusive")[18]</code> é a interpolação linear do numpy.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<figure class="codigo" data-arquivo="scripts/ver_traces.py"><pre><code class="language-python">import statistics
+from collections import defaultdict
+
+from assistente.observabilidade import ler_traces
+
+traces = ler_traces("logs/traces.jsonl")
+
+# (a) custo por trace: spans que não são chamadas ao LLM têm custo_usd None
+custo = defaultdict(float)
+for r in traces:
+    custo[r["trace_id"]] += r["custo_usd"] or 0
+top3 = sorted(custo, key=custo.get, reverse=True)[:3]
+
+
+def profundidade(span_id: str, pai_de: dict) -&gt; int:
+    nivel = 0
+    while pai_de.get(span_id) in pai_de:  # sobe pelos parent_id até chegar na raiz
+        span_id = pai_de[span_id]
+        nivel += 1
+    return nivel
+
+
+# (b) árvore de spans de cada trace. O arquivo grava o filho ANTES do pai (o registro sai quando o
+# span fecha), então ordenamos por início e, em empate, pela profundidade.
+for trace_id in top3:
+    spans = [r for r in traces if r["trace_id"] == trace_id]
+    pai_de = {r["span_id"]: r["parent_id"] for r in spans}
+    print(f"trace {trace_id[:8]}  US$ {custo[trace_id]:.4f}")
+    for r in sorted(spans, key=lambda r: (r["inicio"], profundidade(r["span_id"], pai_de))):
+        print("  " * (1 + profundidade(r["span_id"], pai_de)) + f"{r['nome']}  {r['duracao_s']}s")
+
+# (c) p95 da latência das chamadas ao LLM ("inclusive" = interpolação linear, igual ao numpy)
+latencias = [r["duracao_s"] for r in traces if r["nome"] == "llm.chamada"]
+if len(latencias) &gt;= 2:
+    print("p95 llm.chamada:", round(statistics.quantiles(latencias, n=20, method="inclusive")[18], 3), "s")
+</code></pre></figure>
+    <p>Duas decisões merecem nota. A primeira é o <code>or 0</code> na soma: spans que não são chamadas ao LLM gravam <code>custo_usd: null</code>, e somar <code>None</code> levanta <code>TypeError</code>. A segunda é ordenar por <code>(inicio, profundidade)</code>: em chamadas rápidas, a raiz e a primeira ferramenta podem ter o mesmo carimbo de tempo, e só a profundidade põe o pai na frente. Com os dados de exemplo, a árvore do trace mais caro sai assim:</p>
+<figure class="codigo" data-arquivo="saída"><pre><code class="language-text">trace d65ed11b  US$ 0.0080
+  perguntar_dados  0.005s
+    ferramenta.executar_sql_seguro  0.0s
+    llm.chamada  0.0s
+    llm.chamada  0.0s
+</code></pre></figure>
+    <p>Num trace real, a leitura é imediata: o custo está nas duas chamadas ao LLM, e a ferramenta é barata. É assim que você descobre, por exemplo, que um agente deu duas voltas onde uma bastaria.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d11-ex1-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d11-ex2">
+  <header><span class="nivel intermediario">Intermediário</span><h4>Teste o experimento de cache sem gastar nada</h4><span class="tempo">35 min</span></header>
+  <p>A função <code>medir</code> do <code>experimento_cache.py</code> recebe o cliente como parâmetro. Aproveite: escreva um cliente falso e dois testes que provem, offline, que (1) com <code>com_cache=True</code> toda chamada leva <code>cache_control</code> e o custo da 1ª linha (que escreve) é maior que o da 2ª (que só lê); (2) com <code>com_cache=False</code> nenhuma chamada leva <code>cache_control</code>.</p>
+  <ul class="criterios">
+    <li>Nenhum import de rede é exercitado: o cliente falso devolve um objeto com <code>usage</code>.</li>
+    <li>Usa a fixture <code>carregar_script</code> do <code>conftest.py</code>.</li>
+    <li>Os dois testes passam e ficam em <code>tests/</code>.</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>O cliente só precisa ter o atributo <code>messages</code> apontando para si mesmo e o método <code>create(**kwargs)</code>. Devolva <code>SimpleNamespace(usage=SimpleNamespace(input_tokens=..., output_tokens=..., cache_read_input_tokens=..., cache_creation_input_tokens=...))</code>, variando leitura e escrita conforme o número da chamada.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<figure class="codigo" data-arquivo="tests/test_cache_offline.py"><pre><code class="language-python">from types import SimpleNamespace
+
+from assistente.config import MODELO_PEQUENO
+
+
+class ClienteFalso:
+    """Imita só o que `medir` usa: client.messages.create(...) devolvendo um objeto com `usage`."""
+
+    def __init__(self):
+        self.messages = self
+        self.chamadas = []
+
+    def create(self, **kwargs):
+        self.chamadas.append(kwargs)
+        primeira = len(self.chamadas) == 1
+        uso = SimpleNamespace(input_tokens=30, output_tokens=40,
+                              cache_read_input_tokens=0 if primeira else 5000,
+                              cache_creation_input_tokens=5000 if primeira else 0)
+        return SimpleNamespace(usage=uso)
+
+
+def test_com_cache_envia_cache_control_e_escrita_custa_mais_que_leitura(carregar_script):
+    exp = carregar_script("experimento_cache")
+    cliente = ClienteFalso()
+    linhas = exp.medir(cliente, MODELO_PEQUENO, lambda: "system", com_cache=True)
+    assert all(c["cache_control"] == {"type": "ephemeral"} for c in cliente.chamadas)
+    assert linhas[0]["custo_usd"] &gt; linhas[1]["custo_usd"]  # a 1ª escreve (1,25x), a 2ª só lê (0,1x)
+
+
+def test_sem_cache_nao_envia_cache_control(carregar_script):
+    exp = carregar_script("experimento_cache")
+    cliente = ClienteFalso()
+    exp.medir(cliente, MODELO_PEQUENO, lambda: "system", com_cache=False)
+    assert not any("cache_control" in c for c in cliente.chamadas)
+</code></pre></figure>
+    <p>Esse teste não prova que o cache funciona na API (só uma chamada real prova), e sim que o <em>seu código</em> manda o parâmetro certo e calcula o custo certo a partir do <code>usage</code>. Separar as duas coisas é o padrão: testes offline protegem a lógica a cada commit; o experimento real mede o mundo de vez em quando. O que deu para fazer só porque o cliente entra como parâmetro é a lição de design: dependência injetada vira teste barato.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d11-ex2-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d11-ex3">
+  <header><span class="nivel desafio">Desafio</span><h4>Um trace por requisição HTTP, com o ID no cabeçalho</h4><span class="tempo">45 min</span></header>
+  <p>Escreva <code>adicionar_rastreamento(app)</code>, que registra um middleware no seu FastAPI: ele abre o span <code>http.requisicao</code> (com método e rota), devolve o <code>trace_id</code> no cabeçalho <code>X-Trace-Id</code> da resposta e garante que spans criados dentro dos endpoints, inclusive os síncronos (<code>def</code> comum, executados em thread), fiquem como filhos dele. Escreva o teste.</p>
+  <ul class="criterios">
+    <li>O cabeçalho tem 32 caracteres hexadecimais.</li>
+    <li>O span de um endpoint síncrono tem como pai o span <code>http.requisicao</code> e o mesmo <code>trace_id</code>.</li>
+    <li>O span <code>http.requisicao</code> é a raiz (<code>parent_id</code> nulo).</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>Use <code>@app.middleware("http")</code> dentro de uma função que recebe o <code>app</code>. O contexto definido antes de <code>await chamar_proximo(request)</code> é herdado pelo código do endpoint, e o FastAPI roda endpoints <code>def</code> numa thread copiando o contexto. Leia o <code>trace_id</code> ainda <em>dentro</em> do <code>with span(...)</code>.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<figure class="codigo" data-arquivo="src/assistente/api.py (acrescente)"><pre><code class="language-python">from fastapi import FastAPI, Request
+
+from assistente.observabilidade import span, trace_id_atual
+
+
+def adicionar_rastreamento(app: FastAPI) -&gt; None:
+    """Abre um span por requisição HTTP e devolve o trace_id no cabeçalho X-Trace-Id."""
+
+    @app.middleware("http")
+    async def rastrear_requisicao(request: Request, chamar_proximo):
+        with span("http.requisicao", metodo=request.method, rota=request.url.path):
+            resposta = await chamar_proximo(request)
+            resposta.headers["X-Trace-Id"] = trace_id_atual() or ""
+            return resposta
+</code></pre></figure>
+<figure class="codigo" data-arquivo="tests/test_rastreio_http.py"><pre><code class="language-python">from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from assistente.api import adicionar_rastreamento
+from assistente.observabilidade import ler_traces, span
+
+
+def test_cabecalho_com_trace_id_e_span_filho_dentro_do_endpoint(arquivo_traces):
+    app = FastAPI()
+    adicionar_rastreamento(app)
+
+    @app.get("/exemplo")
+    def exemplo():  # def síncrono roda numa thread do pool; o contexto é copiado para ela
+        with span("trabalho.interno"):
+            return {"ok": True}
+
+    resposta = TestClient(app).get("/exemplo")
+    trace_id = resposta.headers["X-Trace-Id"]
+    assert len(trace_id) == 32
+    por_nome = {r["nome"]: r for r in ler_traces(arquivo_traces) if r["trace_id"] == trace_id}
+    assert por_nome["http.requisicao"]["parent_id"] is None
+    assert por_nome["trabalho.interno"]["parent_id"] == por_nome["http.requisicao"]["span_id"]
+</code></pre></figure>
+    <p>Chame <code>adicionar_rastreamento(app)</code> logo depois de criar o <code>app</code> no <code>api.py</code>. O teste monta um app mínimo para não depender dos seus endpoints. Se o span do endpoint saísse como raiz de outro trace, o motivo seria perder o contexto numa fronteira de thread, exatamente o caso do <code>test_thread_precisa_copiar_o_contexto</code>; aqui o anyio copia o contexto para você. Com isso, o <code>X-Trace-Id</code> devolvido ao usuário permite que o suporte peça "me passe o ID da resposta" e você ache a árvore inteira no JSONL.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d11-ex3-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d11-ex4">
+  <header><span class="nivel desafio">Desafio</span><h4>Quantos PRs bons o seu portão reprova por azar?</h4><span class="tempo">35 min</span></header>
+  <p>O limiar de acurácia mínima é 0,70, medido com <code>n</code> perguntas. Suponha que um prompt tenha acurácia <em>real</em> de 78% e outro de 70% exatos. Com <code>n = 30</code> e depois <code>n = 100</code>, calcule a probabilidade de o portão reprovar cada um só por variação de amostragem (modelo binomial). Escreva o resultado e uma recomendação para o seu CI.</p>
+  <ul class="criterios">
+    <li>Usa a mesma comparação do portão (<code>acertos / n &lt; minimo</code>).</li>
+    <li>Imprime a tabela com 3 acurácias reais (70%, 78%, 85%) e os dois valores de <code>n</code>.</li>
+    <li>A recomendação cita ao menos duas ações (margem, amostra maior, repetição, intervalo de confiança).</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>A probabilidade de exatamente <code>k</code> acertos em <code>n</code> perguntas, com acurácia real <code>p</code>, é <code>comb(n, k) * p**k * (1-p)**(n-k)</code>. O portão reprova quando <code>k / n</code> fica abaixo do mínimo: some essas probabilidades. <code>math.comb</code> resolve as combinações.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<figure class="codigo" data-arquivo="scripts/risco_do_portao.py"><pre><code class="language-python">import math
+
+
+def p_reprovar(n: int, acuracia_real: float, minimo: float = 0.70) -&gt; float:
+    """Probabilidade de o portão reprovar só por azar de amostragem (modelo binomial)."""
+    return sum(
+        math.comb(n, acertos) * acuracia_real**acertos * (1 - acuracia_real) ** (n - acertos)
+        for acertos in range(n + 1)
+        if acertos / n &lt; minimo          # a mesma comparação que o portão faz
+    )
+
+
+for n in (30, 100):
+    for real in (0.70, 0.78, 0.85):
+        print(f"n={n:&lt;3} acurácia real {real:.0%}: reprova por azar em {p_reprovar(n, real):.1%} dos PRs")
+</code></pre></figure>
+<figure class="codigo" data-arquivo="saída"><pre><code class="language-text">n=30  acurácia real 70%: reprova por azar em 41.1% dos PRs
+n=30  acurácia real 78%: reprova por azar em 10.4% dos PRs
+n=30  acurácia real 85%: reprova por azar em 1.0% dos PRs
+n=100 acurácia real 70%: reprova por azar em 45.1% dos PRs
+n=100 acurácia real 78%: reprova por azar em 2.3% dos PRs
+n=100 acurácia real 85%: reprova por azar em 0.0% dos PRs
+</code></pre></figure>
+    <p>Leitura: com 30 perguntas, um prompt de 78% reprova em 1 de cada 10 PRs sem ter piorado nada, e um prompt exatamente no limiar reprova em 4 de cada 10 (a moeda ao ar). Com 100 perguntas, o falso alarme do prompt de 78% cai para 2%. Recomendações: (1) ponha o limiar abaixo da acurácia real com folga de pelo menos duas margens de erro, em vez de colar nela; (2) aumente a amostra do eval de PR onde o custo permitir (modelo pequeno, split dev maior); (3) quando o portão reprovar por pouco, rode de novo uma vez antes de bloquear alguém; (4) olhe o intervalo de Wilson do Dia 4, não só o número. Isso é o oposto de "afrouxar para passar": é medir quanto ruído o portão carrega e desenhar em cima disso.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d11-ex4-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d11-ex5">
+  <header><span class="nivel arquiteto">Pensamento de arquiteto</span><h4>Reduzir o custo em 80% sem perder qualidade?</h4><span class="tempo">25 min</span></header>
+  <p>O assistente vai atender 10.000 perguntas por dia, em média 2 chamadas ao LLM por pergunta, cada uma com 4.000 tokens de prompt (3.200 estáveis) e 350 de saída. Hoje tudo roda no Opus 5.5 sem cache. A diretoria quer cortar 80% do custo. Estime o custo mensal das opções (A: como está; C: Opus com cache; D: Haiku com cache; E: roteador com 70% das chamadas no Haiku e 30% no Opus, ambos com cache) e diga o que você recomenda, com o que mediria antes de prometer qualquer número. Escreva a sua resposta antes de abrir o modelo.</p>
+  <details class="solucao"><summary>Ver resposta-modelo</summary>
+    <p><strong>Premissas</strong> (preços da tabela do curso, a confirmar na página de preços; 30 dias; 20.000 chamadas por dia; no cenário com cache, 90% das chamadas leem o prefixo e 10% o reescrevem; saída de 350 tokens inclui o pensamento e deve ser medida).</p>
+<table>
+<thead><tr><th>Opção</th><th>Custo por pergunta</th><th>Custo por dia</th><th>Custo por mês</th><th>Redução</th></tr></thead>
+<tbody>
+<tr><td>A. Opus, sem cache</td><td>US$ 0,046</td><td>US$ 460</td><td>US$ 13.800</td><td>-</td></tr>
+<tr><td>C. Opus com cache</td><td>US$ 0,025</td><td>US$ 248</td><td>US$ 7.430</td><td>46%</td></tr>
+<tr><td>D. Haiku com cache</td><td>US$ 0,0006</td><td>US$ 6,50</td><td>US$ 194</td><td>98,6%</td></tr>
+<tr><td>E. Roteador 70/30 com cache</td><td>US$ 0,008</td><td>US$ 79</td><td>US$ 2.360</td><td>83%</td></tr>
+</tbody>
+</table>
+    <p><strong>Leitura.</strong> Só o cache já tira cerca de 46% sem trocar nada de modelo, porque 80% do prompt é estável; é o primeiro passo, de risco quase nulo. A meta de 80% é alcançável pelo roteador (83%) <em>se</em> o modelo pequeno der conta de 70% das perguntas, e isso é uma hipótese, não um fato. A opção D parece imbatível no preço, mas o preço é a metade da pergunta. A outra metade é a acurácia por tipo de pergunta.</p>
+    <p><strong>O que eu mediria antes de prometer:</strong> (1) cache real: <code>cache_read_input_tokens</code> sobre o tráfego, porque 90% de acerto é premissa (tráfego esparso ou prompt com campo variável derruba); (2) a Tabela 2 do dia, com acurácia por tipo, custo por acerto e p95 para A, C, D e E; (3) a taxa de escalada da cascata, que paga duas vezes; (4) a saída real, incluindo pensamento, porque a saída custa cerca de 5 vezes mais por token que a entrada e dominará a conta depois que o cache cortar a entrada. <strong>Recomendação:</strong> ligar o cache já; rodar o experimento de roteamento; adotar o roteador (ou o modelo pequeno puro, se o eval permitir) apenas com o portão do CI protegendo a acurácia por tipo, e prometer à diretoria "entre 50% e 80%, com a faixa fechada após a medição". Dizer "80%" antes de medir é transformar uma hipótese em compromisso.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d11-ex5-ok" data-progress> Concluí este exercício</label>
+</article>
+</section>
+
+<!-- ============ ARMADILHAS ============ -->
+<section class="secao" id="armadilhas">
+<h2>Armadilhas comuns</h2>
+
+<details class="armadilha"><summary>O cache está ligado, mas <code>cache_read_input_tokens</code> é sempre zero</summary>
+<p><strong>Sintoma:</strong> o experimento mostra <code>cache_leitura = 0</code> nas três chamadas, e o custo não cai.</p>
+<p><strong>Causa:</strong> uma de três. O prefixo é menor que o mínimo cacheável do modelo (a API não avisa, só não cacheia). Existe um byte variável antes do ponto de corte: horário, UUID, ferramentas em ordem diferente, JSON sem ordenação. Ou as chamadas estão mais espaçadas que a validade do cache, de minutos.</p>
+<p><strong>Correção:</strong> use <code>count_tokens</code> para medir o prefixo e compare com o mínimo da documentação; ponha tudo que varia (a pergunta, a data) <em>depois</em> do bloco estável; ordene ferramentas e chaves de JSON; rode o cenário <code>--quebrar</code> para ver o efeito. Depois acompanhe a taxa de cache no <code>custos_por_modelo.csv</code>: uma queda brusca após um deploy quase sempre é um byte novo no começo do prompt.</p>
+</details>
+
+<details class="armadilha"><summary>O custo no seu painel é menor que a fatura da Anthropic</summary>
+<p><strong>Sintoma:</strong> a soma dos <code>custo_usd</code> dos traces fica 15% a 30% abaixo do que o Console mostra.</p>
+<p><strong>Causa:</strong> há chamadas ao LLM fora do <code>chamar_llm</code> (um script solto, um eval antigo, o roteador antes de somar a tentativa fracassada); ou o cálculo ignora a escrita de cache (1,25x); ou há tokens de pensamento não contados na saída; ou os retries do SDK repetiram chamadas que o seu código viu como uma só.</p>
+<p><strong>Correção:</strong> garanta que todo acesso à API passe por <code>chamar_llm</code> (procure <code>messages.create</code> no repositório); use <code>custo_usd</code> com os quatro contadores; some as tentativas na cascata (o roteador do dia faz); concilie semanalmente o total do CSV com o Console e investigue diferenças acima de 5%. Confira na documentação como o pensamento entra na contagem de <code>output_tokens</code> do seu modelo.</p>
+</details>
+
+<details class="armadilha"><summary>Os spans das threads aparecem órfãos, em traces separados</summary>
+<p><strong>Sintoma:</strong> o trace de uma pergunta mostra só a raiz; as chamadas feitas em paralelo viram traces de um span só, com <code>parent_id</code> nulo.</p>
+<p><strong>Causa:</strong> <code>ThreadPoolExecutor</code> (e <code>threading.Thread</code>) não herdam o contexto do <code>contextvars</code>. <code>asyncio</code> herda sozinho, o que engana: o mesmo código funciona numa versão assíncrona e quebra na versão com threads.</p>
+<p><strong>Correção:</strong> submeta o trabalho com <code>pool.submit(contextvars.copy_context().run, funcao, *args)</code> (uma cópia por tarefa, não uma só para todas). O <code>test_thread_precisa_copiar_o_contexto</code> mostra os dois casos lado a lado.</p>
+</details>
+
+<details class="armadilha"><summary>O PR mexe só em um arquivo fora de <code>paths</code> e o merge fica travado para sempre</summary>
+<p><strong>Sintoma:</strong> você marcou o check de evals como obrigatório na proteção de branch. Num PR que só altera <code>README.md</code>, o check nunca aparece e o botão de merge fica bloqueado, esperando.</p>
+<p><strong>Causa:</strong> o filtro <code>paths</code> do workflow faz o GitHub não executar o workflow; um check obrigatório que não foi executado fica pendente, não verde.</p>
+<p><strong>Correção:</strong> ou remova o filtro de <code>paths</code> do workflow e deixe o próprio job decidir pular, ou use um workflow separado, sempre executado, que atua como o check obrigatório e verifica quais arquivos mudaram. Confira o comportamento atual na documentação do GitHub Actions e de regras de proteção de branch. O mesmo cuidado vale para <code>if</code> no nível do job: um job pulado conta como aprovado, mas um workflow que nem iniciou, não.</p>
+</details>
+
+<details class="armadilha"><summary>O portão aprova mesmo com o prompt estragado (ou reprova PR bom toda semana)</summary>
+<p><strong>Sintoma:</strong> no passo 11, o PR com o prompt destruído passa; ou, ao contrário, PRs inocentes ficam vermelhos de vez em quando.</p>
+<p><strong>Causa:</strong> no primeiro caso, o limiar está frouxo, o eval usa um split pequeno demais ou <code>ler_metricas</code> está lendo um campo que não é a acurácia do seu JSON. No segundo, o limiar está colado na acurácia real e a amostra pequena gera falso alarme (Exercício 4).</p>
+<p><strong>Correção:</strong> abra o JSON do eval e confira, campo a campo, o que o portão leu (a linha <code>PORTÃO: ... | acurácia = ...</code> imprime o valor); calibre o limiar com folga sobre o ruído; mantenha o teste do passo 11 como um "teste da campainha" a cada trimestre.</p>
+</details>
+
+</section>
+
+<!-- ============ ENTREVISTA ============ -->
+<section class="secao" id="entrevista">
+<h2>Perguntas de entrevista</h2>
+
+<details class="armadilha"><summary>Como você mede e reduz o custo de um sistema com LLM em produção?</summary>
+<p>Primeiro meço, com tracing que registra tokens (inclusive de cache) e custo por span, agregado por trace, para ter custo por pergunta e por tarefa concluída, não só por chamada. Com isso, ataco por ordem de retorno e risco: prompt caching no prefixo estável (baixo risco, grande efeito), limite de iterações e de orçamento por pergunta, saída mais curta e <code>effort</code> adequado, e só então roteamento ou modelo menor, sempre validado por eval, porque trocar de modelo muda qualidade. Batch API para o que não tem usuário esperando. Fecho com alertas de gasto e conciliação com a fatura.</p>
+</details>
+
+<details class="armadilha"><summary>Como você evita regressão de qualidade quando alguém muda o prompt, o modelo ou uma ferramenta?</summary>
+<p>Com um conjunto de avaliação versionado e um portão no CI: a cada PR, roda o eval em um modelo barato e um script compara com um limiar versionado (acurácia geral, por tipo, queda contra a base, custo e p95), saindo com código diferente de zero para bloquear o merge. Reconheço o ruído de amostras pequenas e coloco margem. Rodo a suíte completa de forma agendada e antes de troca de modelo, e trato o portão como falha fechada: sem resultado, não aprova.</p>
+</details>
+
+<details class="armadilha"><summary>O que é prompt caching e como você sabe que está funcionando?</summary>
+<p>É reaproveitar o processamento de um prefixo idêntico entre chamadas: a primeira escreve (cerca de 1,25 vez o preço de entrada) e as seguintes leem por uma fração do preço. É match de prefixo exato, com mínimo de tokens e validade curta. Verifico olhando <code>cache_read_input_tokens</code> e <code>cache_creation_input_tokens</code> na resposta, lembrando que <code>input_tokens</code> exclui o cache, e acompanho a taxa de acerto de cache ao longo do tempo. Um valor zero costuma ser byte variável no começo do prompt ou prefixo abaixo do mínimo.</p>
+</details>
+</section>
+
+<!-- ============ ENTREGA ============ -->
+<section class="secao" id="entrega">
+<h2>Entregável e critério de saída</h2>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d11-f1" data-progress> <code>observabilidade.py</code> completo e <code>uv run pytest tests/test_observabilidade.py</code> verde; <code>perguntar_dados</code>, <code>chamar_llm</code> e <code>ferramentas.executar</code> geram spans num único trace por pergunta.</label></li>
+  <li><label><input type="checkbox" id="d11-f2" data-progress> <code>scripts/resumo_custos.py</code> gerando os dois CSVs, com o custo do trace batendo com o custo que a CLI mostra, e um visual simples no Power BI ou no Excel.</label></li>
+  <li><label><input type="checkbox" id="d11-f3" data-progress> <code>roteador.py</code> com testes verdes e a Tabela 2 preenchida com acurácia, custo por acerto e p95 das quatro configurações, com a decisão escrita em duas frases.</label></li>
+  <li><label><input type="checkbox" id="d11-f4" data-progress> Experimento de cache executado nos três cenários e a Tabela 1 preenchida; o cache ligado em <code>chamar_llm</code> com a chave <code>CACHE_PROMPT</code>.</label></li>
+  <li><label><input type="checkbox" id="d11-f5" data-progress> <code>evals/limiar.json</code>, <code>portao_qualidade.py</code> e <code>tests/test_portao.py</code> (7 testes) verdes; saídas 1 e 2 comprovadas na mão.</label></li>
+  <li><label><input type="checkbox" id="d11-f6" data-progress> <code>.github/workflows/evals.yml</code> no repositório, WIF configurado, e um PR de teste em que o job de evals ficou vermelho por causa de um prompt estragado de propósito (e depois revertido).</label></li>
+</ul>
+<p><strong>Commit sugerido:</strong></p>
+<figure class="codigo"><pre><code class="language-bash">git add -A
+git commit -m "dia 11: tracing proprio em JSONL, resumo de custos, roteador, prompt caching e portao de qualidade no CI"
+</code></pre></figure>
+<h3>Diário do dia</h3>
+<textarea class="diario" id="d11-diario" rows="6" placeholder="Qual é o custo por pergunta e o p95 do meu assistente? O cache funcionou na primeira tentativa? O roteador pagou a conta ou o modelo único ganhou? O portão reprovou o PR que devia? O que fica para amanhã (5 linhas bastam)."></textarea>
+</section>
+
+<!-- ============ RECURSOS ============ -->
+<section class="secao" id="recursos">
+<h2>Recursos do dia</h2>
+<ul>
+  <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">Prompt caching (Anthropic)</a>: mínimo de tokens por modelo, validade e como posicionar o <code>cache_control</code>.</li>
+  <li><a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">Preços (Anthropic)</a>: confira os valores de entrada, saída, cache e Batch API antes de usar os números do curso.</li>
+  <li><a href="https://platform.claude.com/docs/en/api/rate-limits" target="_blank" rel="noopener">Limites de taxa (Anthropic)</a>: o que significa um 429 e como o SDK reage.</li>
+  <li><a href="https://platform.claude.com/docs/en/build-with-claude/effort" target="_blank" rel="noopener">Effort (Anthropic)</a>: a alavanca de profundidade do modelo para o experimento de roteamento versus modelo único.</li>
+  <li><a href="https://opentelemetry.io/docs/" target="_blank" rel="noopener">OpenTelemetry</a>: conceitos de trace, span e contexto, base dos formatos de ID usados hoje.</li>
+  <li><a href="https://langfuse.com/docs" target="_blank" rel="noopener">Langfuse</a>: documentação da sua versão antes de usar o exemplo opcional.</li>
+  <li><a href="https://github.com/features/actions" target="_blank" rel="noopener">GitHub Actions</a>: eventos, <code>permissions</code>, <code>concurrency</code> e federação de identidade (OIDC).</li>
+  <li><a href="https://docs.pytest.org" target="_blank" rel="noopener">pytest</a>: fixtures, <code>monkeypatch</code> e <code>parametrize</code>.</li>
+  <li>Pesquise: <em>AI Engineering</em>, Chip Huyen (capítulos de avaliação e de arquitetura e feedback do usuário).</li>
+  <li>Pesquise: documentação do <em>contextvars</em> no Python (cópia de contexto em threads e tarefas).</li>
+  <li>Pesquise: <em>Workload Identity Federation com GitHub Actions</em> na documentação do Google Cloud.</li>
+</ul>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

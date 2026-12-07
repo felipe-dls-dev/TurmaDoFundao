@@ -1,0 +1,1480 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dia 05 · Embeddings e RAG básico</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="dia-05" data-dia="5" data-titulo="Embeddings e RAG básico" data-tema="Dar ao assistente um glossário consultável e medir se isso ajuda de verdade." data-data="Sex 11/12" data-horas="4h">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Dia 5 · Sex 11/12 · 4h</p>
+  <h1>Embeddings e RAG básico</h1>
+  <p class="dia-tema">Dar ao assistente um glossário consultável e medir se isso ajuda de verdade.</p>
+</header>
+
+<!-- ============ OBJETIVO ============ -->
+<section class="secao" id="objetivo">
+<h2>Objetivo do dia</h2>
+<p>No Dia 4 você viu que parte dos erros do assistente é falta de <em>conhecimento do seu negócio</em>: o que conta como receita, o que é cliente ativo, como se calcula a taxa de devolução. Hoje você escreve esse conhecimento num glossário e constrói, do zero e só com numpy, o <strong>RAG</strong> (<em>retrieval-augmented generation</em>) que o entrega ao modelo: chunking, embeddings, índice vetorial e busca. No fim, a pergunta que importa: melhorou? Você mede com o avaliador de ontem e compara três arquiteturas (sem glossário, glossário inteiro no prompt, RAG), incluindo a opção que muita gente descarta cedo demais e que, para 12 termos, pode ser a melhor.</p>
+<h3>Ao fim do dia você...</h3>
+<ul class="ao-fim">
+  <li>✅ Explica o que é um embedding, a diferença entre cosseno, produto escalar e distância L2, e por que normalizar os vetores.</li>
+  <li>✅ Tem <code>docs/glossario_negocio.md</code> com 12 termos definidos em colunas e status do <code>thelook_ecommerce</code>, e o pacote <code>rag/</code> (chunking, embeddings, índice vetorial, busca) com testes offline passando.</li>
+  <li>✅ Registrou a ferramenta <code>buscar_definicoes</code> no registry e o agente a usa na variante de prompt <code>v3-rag</code>.</li>
+  <li>✅ Reexecutou os evals do Dia 4 em <code>v3</code>, <code>v3-rag</code> e <code>v3-glossario</code>, tem a tabela antes/depois e decide com evidência (não por moda) entre RAG e glossário inteiro no prompt.</li>
+</ul>
+<p><strong>Pré-requisitos:</strong> Dias 1 a 4: <code>llm.py</code>, <code>bq.py</code>, <code>ferramentas.py</code> (registry), <code>prompts.py</code> com v1, v2 e v3, <code>agente_sql.py</code>, e <code>evals/</code> funcionando, de preferência com um resultado salvo do <code>v3</code> no dev. <strong>Horas:</strong> 4h.</p>
+<aside class="callout custo"><strong class="callout-titulo">Custo do dia</strong>
+<p>Os embeddings rodam <strong>localmente</strong> (fastembed, na sua CPU): custo de API zero. O que gasta é o mesmo do Dia 4: cada rodada de evals chama o LLM e o BigQuery. Hoje são três rodadas do dev (v3, v3-rag, v3-glossario); use <code>--limite</code> para ensaiar e <code>--teto-usd</code> sempre. A primeira execução baixa o modelo de embedding (cerca de 220 MB): faça com a rede boa e espaço em disco. Confira os preços atuais na página oficial.</p></aside>
+</section>
+
+<!-- ============ AGENDA ============ -->
+<section class="secao" id="agenda">
+<h2>Agenda do dia</h2>
+<ol class="agenda">
+  <li><span class="hora">1h00</span><div><strong>Teoria</strong><p>Embeddings, similaridade, chunking, arquitetura do RAG, RAG versus contexto longo, bancos vetoriais e ANN (conceitual). Leia esta página; o capítulo de RAG de <em>AI Engineering</em> fica para o Dia 6.</p></div></li>
+  <li><span class="hora">0h30</span><div><strong>Setup e glossário</strong><p>Instalar <code>numpy</code> e <code>fastembed</code>, criar o glossário com os 12 termos e conferir as regras no BigQuery.</p></div></li>
+  <li><span class="hora">1h15</span><div><strong>Prática: o pacote rag/</strong><p><code>chunking.py</code>, <code>embeddings.py</code>, <code>indice.py</code>, <code>buscar.py</code>, testes offline e o teste de recuperação com 14 consultas.</p></div></li>
+  <li><span class="hora">0h30</span><div><strong>Ferramenta e prompts</strong><p>Registrar <code>buscar_definicoes</code>, criar as variantes <code>v3-rag</code> e <code>v3-glossario</code> e ligar tudo ao agente.</p></div></li>
+  <li><span class="hora">0h45</span><div><strong>Evals antes e depois</strong><p>Três rodadas, comparação pareada, tabela e decisão.</p></div></li>
+</ol>
+</section>
+
+<!-- ============ TEORIA ============ -->
+<section class="secao" id="teoria">
+<h2>Teoria</h2>
+
+<h3>1. O que é um embedding</h3>
+<p>Um embedding é um vetor de números (aqui, 384) que representa o <em>significado</em> de um texto de forma que textos de sentido parecido ficam em pontos próximos desse espaço. Quem produz o vetor é uma rede neural treinada para isso: ela lê o texto e devolve uma posição. "Quanto cada compra rende em média" e "ticket médio" não compartilham quase nenhuma palavra, mas o modelo as coloca perto, porque durante o treinamento viu contextos em que ocupam o mesmo papel. Isso é o que a busca por palavras-chave não consegue fazer.</p>
+<p>Duas ideias para fixar. Primeiro, <strong>o espaço é aprendido, não programado</strong>: nenhuma das 384 dimensões tem um significado legível como "é sobre dinheiro". Segundo, <strong>a proximidade é uma aproximação</strong>: o modelo é pequeno, o domínio é o seu, e ele erra. Você vai ver isso com números reais mais adiante, e é por isso que o Dia 6 existe.</p>
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p>Pense em duas camadas. O <strong>glossário</strong> é a camada semântica em texto: as "medidas certificadas" que no Power BI viriam como medidas DAX, no Qlik como master items e no Looker como LookML. Os <strong>embeddings</strong> são o índice que permite achar a medida certa a partir de uma pergunta escrita em linguagem natural, sem o usuário saber o nome da medida. E o ciclo "indexar offline, consultar online" é um ETL com carga e consulta: o índice é um data mart que precisa ser recarregado quando a fonte muda.</p></aside>
+
+<h3>2. Similaridade: cosseno, produto escalar e distância L2</h3>
+<p>Para decidir se dois vetores são "parecidos" você precisa de uma medida. As três mais comuns:</p>
+<table>
+<thead><tr><th>Medida</th><th>Fórmula</th><th>Mede</th><th>Observação</th></tr></thead>
+<tbody>
+<tr><td>Produto escalar</td><td>a · b = Σ aᵢbᵢ</td><td>Alinhamento, ponderado pelo tamanho dos vetores</td><td>Vetores longos "ganham" mesmo que apontem para outro lado</td></tr>
+<tr><td>Cosseno</td><td>(a · b) / (‖a‖ ‖b‖)</td><td>Só o ângulo entre os vetores, de −1 a 1</td><td>Ignora o comprimento: é a escolha padrão para texto</td></tr>
+<tr><td>Distância L2 (euclidiana)</td><td>‖a − b‖</td><td>Distância em linha reta</td><td>Menor é melhor; sensível ao comprimento dos vetores</td></tr>
+</tbody>
+</table>
+<p>A <strong>normalização L2</strong> divide cada vetor pelo seu comprimento, de modo que todos tenham comprimento 1. Depois disso acontecem duas coisas boas. O produto escalar vira exatamente o cosseno (o denominador vale 1), e uma busca inteira se resume a uma multiplicação de matriz por vetor. E a distância L2 passa a ordenar do mesmo jeito que o cosseno, porque, para vetores de norma 1, ‖a − b‖² = 2 − 2·(a · b): menor distância é maior cosseno. Por isso nosso <code>embutir()</code> sempre devolve vetores normalizados. Atenção: o fastembed <strong>não</strong> devolve este modelo normalizado (medi uma norma de cerca de 2,9), então o passo é obrigatório.</p>
+<p>O exercício 1 mostra, com três vetores de duas dimensões, um caso em que o produto escalar, o cosseno e a distância L2 bruta discordam, e que depois de normalizar todos concordam.</p>
+
+<h3>3. Modelos de embedding: de onde vêm</h3>
+<p>A Anthropic não oferece um endpoint de embeddings próprio e recomenda parceiros, entre eles a Voyage AI. As opções práticas:</p>
+<table>
+<thead><tr><th>Opção</th><th>Vantagem</th><th>Atenção</th></tr></thead>
+<tbody>
+<tr><td>API de parceiro (Voyage AI, OpenAI, Google...)</td><td>Qualidade alta, sem infraestrutura, contexto longo</td><td>Custo por token, latência de rede, o dado sai da sua máquina (GDPR: DPA e transferência), e <strong>trocar de modelo exige reindexar tudo</strong></td></tr>
+<tr><td>Modelo local (fastembed, sentence-transformers)</td><td>Custo zero, privacidade total, funciona offline</td><td>Modelos pequenos erram mais; você opera o download, o cache e a CPU</td></tr>
+<tr><td>Dentro do banco (por exemplo funções de embedding no BigQuery ou extensões do Postgres)</td><td>Perto dos dados, menos movimento</td><td>Acoplamento ao fornecedor; confira o que cada plataforma oferece</td></tr>
+</tbody>
+</table>
+<p>Neste curso usamos <code>sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2</code> pelo fastembed: 384 dimensões, multilíngue (o glossário é em português), cerca de 220 MB. O fastembed baixa uma variante ONNX quantizada do modelo, e ela fica num diretório de cache que, <strong>por padrão, é a pasta temporária do sistema</strong> (<code>fastembed_cache</code>). Em ambiente real, fixe o cache com a variável <code>FASTEMBED_CACHE_PATH</code>, senão uma limpeza da pasta temporária obriga a baixar tudo de novo.</p>
+<p><strong>O limite que ninguém avisa.</strong> Este modelo lê no máximo <strong>128 tokens</strong> de cada texto: o que passa disso é descartado em silêncio. Eu verifiquei: dois textos de 300 palavras que só diferem na última palavra geram vetores idênticos (cosseno 1,0). Duas consequências de projeto: os chunks para este modelo devem ser curtos, e o texto que vai para o embedding deve trazer o importante no <em>início</em> (título, definição, sinônimos). É por isso que cada termo do glossário abre com <code>Definição</code> e <code>Sinônimos</code>, e que o <code>texto_busca</code> do chunk (o que vira vetor) é diferente do <code>texto</code> (o que o modelo de linguagem recebe). Modelos de API costumam aceitar 512 a milhares de tokens: confira o limite do modelo que você escolher.</p>
+<p>Um embedding também é <strong>específico do modelo</strong>: vetores de modelos diferentes não são comparáveis, e mudar de modelo (ou de versão) invalida o índice inteiro. Por isso o índice guarda no <code>meta</code> o nome do modelo e um hash das fontes.</p>
+
+<h3>4. Chunking: quebrar documentos em pedaços</h3>
+<p>Você não indexa o documento inteiro: indexa pedaços, os <em>chunks</em>. A unidade de recuperação é o chunk, então o tamanho dele é uma decisão central. Chunk grande demais dilui o assunto (o vetor vira uma média de vários temas) e gasta contexto; pequeno demais perde o contexto (uma frase sem o antecedente) e multiplica o número de itens.</p>
+<table>
+<thead><tr><th>Estratégia</th><th>Como funciona</th><th>Quando usar</th></tr></thead>
+<tbody>
+<tr><td>Tamanho fixo + sobreposição</td><td>Janelas de N caracteres, com X de sobreposição entre vizinhas</td><td>Texto sem estrutura. A sobreposição evita cortar uma ideia no meio e perdê-la</td></tr>
+<tr><td>Por estrutura (heading)</td><td>Uma seção do Markdown = um chunk</td><td>Documentos bem organizados: glossários, documentação, schemas. <strong>É o nosso caso</strong></td></tr>
+<tr><td>Por registro</td><td>Um item de uma lista ou linha de tabela = um chunk</td><td>Catálogos, FAQs, tabelas de colunas</td></tr>
+<tr><td>Semântico</td><td>Cortar onde o assunto muda (usando embeddings das frases)</td><td>Texto longo e corrido; mais caro e mais difícil de depurar</td></tr>
+</tbody>
+</table>
+<p>Para o glossário, um termo é um chunk: a unidade de significado já está pronta. Nosso <code>chunkar_por_heading</code> escolhe sozinho o nível do heading (o mais alto que aparece pelo menos duas vezes, porque o <code>#</code> do título do arquivo aparece uma só), <strong>ignora <code>#</code> dentro de blocos de código</strong> (um comentário SQL não é um título), mantém subseções dentro do chunk do pai e, se uma seção passa do limite, fatia repetindo o heading em cada pedaço para que o pedaço saiba de que assunto é.</p>
+<p>Cada chunk tem um <strong>id estável</strong> no formato <code>fonte#slug</code> (por exemplo <code>glossario#receita-liquida</code>). Ids estáveis permitem citar a fonte na resposta, avaliar a recuperação (Dia 6) e depurar ("qual chunk o assistente usou?").</p>
+
+<h3>5. Metadados: o que mais guardar com o chunk</h3>
+<p>Além do texto, o chunk carrega <strong>metadados</strong>: de qual fonte veio, título, nível do heading, e o que mais fizer sentido: data de atualização, versão do documento, <strong>quem pode ler</strong>. O motivo é que a busca vetorial sozinha não conhece regras: se um chunk é restrito ao RH, a similaridade não sabe disso. A solução é filtrar por metadados <em>durante</em> a busca, antes de ranquear (nosso <code>buscar(..., filtro=...)</code>). Filtrar depois, sobre o texto gerado, é tarde: o conteúdo restrito já entrou no contexto do modelo. Hoje o filtro existe e é testado; no Dia 6 ele vira controle de acesso (ACL) no retrieval, e no Dia 10 entra na lista de ataques.</p>
+
+<h3>6. Arquitetura do RAG: indexar offline, consultar online</h3>
+<p>RAG é uma ideia simples: antes de pedir a resposta ao modelo, buscar numa base os trechos relevantes e entregá-los junto com a pergunta. Duas fases bem separadas:</p>
+<pre class="diagrama">INDEXAÇÃO (offline, roda quando o documento muda)
+  docs/*.md ──► chunking ──► texto_busca ──► embutir() ──► matriz de vetores ─┐
+                   │                                                           ├─► data/indice_docs.npz + .json
+                   └──► chunks com id, fonte, título, metadados ──────────────┘
+
+CONSULTA (online, a cada pergunta)
+  pergunta ──► embutir() ──► vetor ──► produto escalar com a matriz ──► top-k chunks
+                                                                            │
+                                    system prompt + pergunta + trechos ◄────┘ ──► LLM ──► resposta (cita os ids)</pre>
+<p>Há duas formas de ligar a busca ao modelo. No <strong>RAG fixo</strong>, o código sempre busca antes de chamar o modelo e injeta os trechos no prompt. No <strong>RAG como ferramenta</strong> (o nosso <code>buscar_definicoes</code>), o modelo decide <em>se</em> e <em>o que</em> buscar, como qualquer outra ferramenta. A segunda é mais flexível (pergunta sobre "quantos itens foram vendidos" talvez não precise de glossário) e custa uma ida e volta a mais ao modelo.</p>
+<p>Onde um RAG falha, em ordem de frequência: (1) o chunk certo <strong>não é recuperado</strong> (consulta curta, vocabulário diferente, modelo fraco); (2) é recuperado, mas <strong>o modelo o ignora</strong> ou o contradiz; (3) o chunk está lá, mas <strong>está errado ou velho</strong> (a fonte mudou e o índice não). Saber de qual dos três o erro veio é o assunto do Dia 6.</p>
+
+<h3>7. RAG, contexto longo ou fine-tuning?</h3>
+<p>RAG não é o padrão correto para todo conhecimento externo. As três alternativas para dar ao modelo informação que ele não tem:</p>
+<table>
+<thead><tr><th>Abordagem</th><th>Melhor quando</th><th>Limites</th></tr></thead>
+<tbody>
+<tr><td>Tudo no prompt (contexto longo)</td><td>A base cabe com folga no contexto e muda pouco; você quer o mais simples possível</td><td>Custo por chamada cresce com o tamanho (mitigável com prompt caching); modelos prestam menos atenção ao que está no meio de contextos muito longos</td></tr>
+<tr><td>RAG</td><td>A base é grande, muda sempre, ou tem permissões por documento; você precisa citar fontes</td><td>Mais peças móveis (chunking, índice, ranking); a recuperação pode falhar em silêncio; latência e custo de uma etapa a mais</td></tr>
+<tr><td>Fine-tuning</td><td>Estilo, formato e comportamento (não fatos que mudam)</td><td>Fatos aprendidos ficam velhos e são difíceis de auditar; custo e operação altos</td></tr>
+</tbody>
+</table>
+<p>Aplique isso ao nosso caso com honestidade. O glossário tem 12 termos, algo como 1.500 a 2.000 tokens. <strong>Ele cabe no system prompt.</strong> Com prompt caching, o custo de reenviá-lo a cada chamada cai a uma fração (a leitura de cache custa uma pequena fração do preço de entrada), e você elimina uma classe inteira de falhas: o termo certo <em>sempre</em> está lá, não depende de um ranking. O RAG, nesse caso, é infraestrutura a mais para um problema que talvez não exista. Então por que construí-lo hoje? Porque (a) é a base do Dia 6 (o schema, com muitas tabelas e colunas, <em>não</em> cabe tão confortavelmente), (b) a decisão certa é uma <strong>medição</strong>, não um dogma, e (c) você precisa saber construir quando for necessário. O exercício de arquiteto do dia pede exatamente essa comparação, com custo e acurácia.</p>
+<p>Duas ressalvas sobre prompt caching que costumam ser esquecidas: o cache tem um <strong>mínimo de tokens</strong> para valer (varia por modelo, na ordem de centenas a alguns milhares: confirme na documentação) e uma <strong>validade curta</strong> (de minutos, renovada a cada acerto). Com tráfego esparso, o cache expira entre uma pergunta e outra e você paga a escrita (um pouco mais cara que a entrada normal) sem colher leituras. O cálculo vale a pena fazer com o seu tráfego, e o script <code>comparar_custos.py</code> do exercício 5 faz isso.</p>
+
+<h3>8. Bancos vetoriais e busca aproximada (ANN)</h3>
+<p>O nosso "banco" é uma matriz numpy e um produto matriz-vetor: busca <strong>exata</strong> por força bruta, que resolve com folga até dezenas de milhares de chunks (100.000 vetores de 384 dimensões são cerca de 150 MB em float32). Quando deixa de bastar:</p>
+<table>
+<thead><tr><th>Opção</th><th>Faz sentido quando</th><th>Atenção</th></tr></thead>
+<tbody>
+<tr><td>numpy / arquivo</td><td>Até ~100 mil chunks, protótipo, ferramenta interna</td><td>Sem filtros nativos nem escrita concorrente</td></tr>
+<tr><td>pgvector (Postgres)</td><td>Você já tem Postgres; quer SQL, transações e filtros como colunas</td><td>Índices ANN (HNSW, IVFFlat) pedem ajuste</td></tr>
+<tr><td>BigQuery (<code>VECTOR_SEARCH</code>)</td><td>Os dados já estão lá; análises em lote; sem servidor novo</td><td>Latência não é a de um serviço online; confira recursos e preço</td></tr>
+<tr><td>Banco dedicado (Qdrant, Pinecone...)</td><td>Escala grande, filtros complexos, latência baixa</td><td>Mais um sistema para operar e proteger</td></tr>
+</tbody>
+</table>
+<p>Critério de arquiteto: <strong>comece pelo mais simples que atende à escala e aos filtros</strong>, e deixe a troca barata (o <code>IndiceVetorial</code> esconde a busca atrás de um método). Para quem vem de BI, BigQuery e pgvector são os caminhos naturais.</p>
+<p>A busca exata custa <em>n × d</em> por consulta. Para milhões de vetores usa-se <strong>ANN</strong> (<em>approximate nearest neighbors</em>), que troca um pouco de exatidão por muita velocidade; o que se perde mede-se pelo <strong>recall</strong> (dos 10 vizinhos verdadeiros, quantos o índice acha?). <strong>IVF</strong> agrupa os vetores em clusters (k-means) e, na consulta, examina só os <em>nprobe</em> mais próximos (exercício 4). <strong>HNSW</strong> constrói um grafo em camadas, com saltos longos nas camadas esparsas e refino local nas densas, como achar um endereço indo de "país" a "rua"; é o padrão do pgvector e da maioria dos bancos dedicados, e seus parâmetros (<code>m</code>, <code>ef_construction</code>, <code>ef_search</code>) trocam memória, tempo de construção e recall. Ponte com BI: full scan contra índice, só que aproximado. Com 12 chunks (ou 12.000) nada disso é necessário.</p>
+<p><strong>O que o RAG não resolve:</strong> uma busca <strong>sempre devolve k resultados</strong>, relevantes ou não (para "qual foi o NPS?" você receberá três termos do glossário com similaridade baixa), modelos pequenos erram em consultas curtas e siglas, e o índice é um artefato derivado que envelhece. Tudo isso se mede, e é o assunto do Dia 6.</p>
+</section>
+
+<!-- ============ EXEMPLOS ============ -->
+<section class="secao" id="exemplos">
+<h2>Exemplos comentados</h2>
+<p>Tudo o que você vai criar hoje, com o raciocínio de cada peça. Os testes (Exemplo 7) foram escritos para rodar <strong>sem baixar o modelo</strong>: usam um embedder falso determinístico, o que mantém a suíte rápida e o CI barato.</p>
+
+<h3>Exemplo 1: o glossário de negócio</h3>
+<p>Doze termos definidos em colunas e status do <code>thelook_ecommerce</code>. Observe a estrutura repetida em todos: <strong>Definição</strong> e <strong>Sinônimos</strong> primeiro (é o que o embedding precisa enxergar), depois <strong>Regra</strong> e <strong>Cuidado</strong> (é o que o modelo de linguagem precisa ler). Os blocos de SQL só entram nos três termos em que a fórmula não é óbvia, e ficam de fora do embedding (e dentro do texto devolvido ao modelo).</p>
+<figure class="codigo" data-arquivo="docs/glossario_negocio.md"><pre><code class="language-markdown"># Glossário de negócio
+
+Definições oficiais usadas pelo assistente analítico. Fonte dos dados: `bigquery-public-data.thelook_ecommerce`.
+
+Convenções válidas para todos os termos:
+- **Item válido** é uma linha de `order_items` cujo `status` não é `Cancelled` nem `Returned`.
+- **Data da venda** é `order_items.created_at`, em UTC.
+
+## Receita líquida
+
+**Definição:** soma do preço de venda dos itens válidos no período.
+**Sinônimos:** receita, faturamento, vendas líquidas, revenue.
+**Regra:** `SUM(order_items.sale_price)` considerando só itens válidos. Itens `Processing` e `Shipped` contam, porque ainda não foram devolvidos (é uma decisão de negócio).
+**Cuidado:** não filtre pelo `orders.status`. O status do pedido e o status do item podem divergir, e a receita é calculada por item.
+
+```sql
+SELECT ROUND(SUM(sale_price), 2) AS receita_liquida
+FROM `bigquery-public-data.thelook_ecommerce.order_items`
+WHERE status NOT IN ('Cancelled', 'Returned')
+```
+
+## Pedido válido
+
+**Definição:** pedido (`order_id`) que tem pelo menos um item válido.
+**Sinônimos:** pedido, pedido concretizado, compra válida, número de pedidos.
+**Regra:** `COUNT(DISTINCT order_items.order_id)` considerando só itens válidos.
+**Cuidado:** `COUNT(*)` conta itens, não pedidos. Contar linhas de `orders` pelo status do pedido pode dar um número diferente.
+
+## Item vendido
+
+**Definição:** linha de `order_items` com status válido; cada linha é uma unidade vendida.
+**Sinônimos:** itens vendidos, unidades vendidas, quantidade vendida, volume de vendas.
+**Regra:** `COUNT(*)` sobre itens válidos. Não existe coluna de quantidade em `order_items`.
+
+## Ticket médio
+
+**Definição:** valor médio de um pedido válido.
+**Sinônimos:** ticket, valor médio por pedido, AOV, average order value.
+**Regra:** receita líquida dividida pelo número de pedidos válidos, isto é, `SUM(sale_price) / COUNT(DISTINCT order_id)` sobre itens válidos.
+**Cuidado:** `AVG(sale_price)` é o preço médio por item, não o ticket médio.
+
+```sql
+SELECT ROUND(SUM(sale_price) / COUNT(DISTINCT order_id), 2) AS ticket_medio
+FROM `bigquery-public-data.thelook_ecommerce.order_items`
+WHERE status NOT IN ('Cancelled', 'Returned')
+```
+
+## Cliente ativo
+
+**Definição:** usuário que fez pelo menos uma compra válida no período analisado.
+**Sinônimos:** comprador ativo, clientes que compraram, base ativa, usuários compradores.
+**Regra:** `COUNT(DISTINCT order_items.user_id)` sobre itens válidos no período.
+**Cuidado:** usuário cadastrado (linha em `users`) não é cliente ativo: muitos cadastros nunca compram.
+
+## Novo cliente
+
+**Definição:** usuário cuja primeira compra válida aconteceu dentro do período.
+**Sinônimos:** cliente novo, primeira compra, aquisição de clientes.
+**Regra:** para cada `user_id`, `MIN(created_at)` dos itens válidos; conta quem tem esse mínimo dentro do período.
+**Cuidado:** `users.created_at` é a data do cadastro, não da primeira compra.
+
+## Taxa de devolução
+
+**Definição:** proporção de itens devolvidos entre os itens efetivamente vendidos (não cancelados).
+**Sinônimos:** devoluções, índice de devolução, return rate, percentual de itens devolvidos.
+**Regra:** itens com `status = 'Returned'` divididos pelos itens com `status` diferente de `Cancelled`. Resultado em fração de 0 a 1; apresente em percentual quando o usuário pedir.
+
+## Taxa de cancelamento
+
+**Definição:** proporção de itens cancelados entre todos os itens do período.
+**Sinônimos:** cancelamentos, índice de cancelamento, percentual de itens cancelados.
+**Regra:** itens com `status = 'Cancelled'` divididos pelo total de itens do período, sem filtrar status.
+
+## Margem bruta
+
+**Definição:** receita líquida menos o custo dos produtos vendidos.
+**Sinônimos:** lucro bruto, margem em dinheiro, gross margin, ganho bruto.
+**Regra:** `SUM(order_items.sale_price - products.cost)` sobre itens válidos, juntando `products` por `products.id = order_items.product_id`.
+**Cuidado:** use o custo do catálogo (`products.cost`). A tabela `inventory_items` também tem `cost`, por unidade em estoque; não misture as duas.
+
+```sql
+SELECT ROUND(SUM(oi.sale_price - p.cost), 2) AS margem_bruta
+FROM `bigquery-public-data.thelook_ecommerce.order_items` AS oi
+JOIN `bigquery-public-data.thelook_ecommerce.products` AS p ON p.id = oi.product_id
+WHERE oi.status NOT IN ('Cancelled', 'Returned')
+```
+
+## Margem bruta percentual
+
+**Definição:** margem bruta como percentual da receita líquida.
+**Sinônimos:** margem percentual, percentual de margem, margem sobre vendas.
+**Regra:** margem bruta dividida pela receita líquida, multiplicada por 100, no mesmo período e com os mesmos itens válidos.
+
+## Canal de aquisição
+
+**Definição:** origem pela qual o usuário chegou à loja, guardada em `users.traffic_source`.
+**Sinônimos:** canal, origem do tráfego, fonte de tráfego, traffic source.
+**Regra:** agrupe por `users.traffic_source`. Valores esperados: Search, Organic, Facebook, Email e Display (confirme no seu dataset).
+**Cuidado:** é um atributo do usuário, não do pedido: cada usuário tem um só canal.
+
+## Data de referência da venda
+
+**Definição:** a data de uma venda é a de criação do item, `order_items.created_at`, em UTC.
+**Sinônimos:** data da venda, data do pedido, período de análise, mês de referência.
+**Regra:** `shipped_at`, `delivered_at` e `returned_at` são datas de eventos posteriores e não definem o período. "Em 2024" é o ano civil. "Último trimestre" é o trimestre civil completo anterior ao atual. "Últimos N dias" termina na data de referência informada ou, se não houver, em `CURRENT_DATE()`.
+</code></pre></figure>
+<p>Estas definições são <strong>decisões de negócio</strong>, não verdades do dataset. Duas merecem ser lidas com atenção: itens <code>Processing</code> e <code>Shipped</code> entram na receita líquida (só <code>Cancelled</code> e <code>Returned</code> saem), e "pedido válido" é contado a partir de <code>order_items</code>, não de <code>orders</code>, para a receita e o ticket médio usarem a mesma base. Se a sua empresa fictícia decidir diferente, mude o glossário e o gabarito do golden dataset juntos (e registre a mudança no diário: a acurácia "mudou" porque a definição mudou).</p>
+<aside class="callout aviso"><strong class="callout-titulo">⚠️ Confirme as colunas</strong>
+<p>O glossário usa <code>sale_price</code>, <code>status</code>, <code>created_at</code>, <code>order_id</code>, <code>user_id</code>, <code>product_id</code>, <code>products.cost</code> e <code>users.traffic_source</code>, as colunas esperadas do dataset. Confirme com <code>INFORMATION_SCHEMA.COLUMNS</code> (você gera <code>docs/schema_thelook.md</code> a partir dela desde o Dia 3) e rode as três consultas dos blocos de SQL antes de confiar nelas. Os valores esperados de <code>traffic_source</code> (Search, Organic, Facebook, Email, Display) também precisam ser conferidos.</p></aside>
+
+<h3>Exemplo 2: chunking, <code>rag/chunking.py</code></h3>
+<p>O <code>Chunk</code> é imutável (<code>frozen</code>) e tem dois textos: <code>texto</code> (o que o modelo de linguagem recebe, com SQL e tudo) e <code>texto_busca</code> (o que vira embedding: título e prosa limpa, sem código, sem <code>#</code>, sem <code>**</code>). <code>_achar_headings</code> controla a entrada e saída de blocos de código para não confundir <code>#</code> de comentário com título. <code>_fatiar</code> é a janela com sobreposição, que prefere cortar numa quebra de linha e <strong>nunca anda para trás</strong> (o <code>max(...)</code> garante progresso mesmo com sobreposição grande).</p>
+<figure class="codigo" data-arquivo="src/assistente/rag/chunking.py"><pre><code class="language-python">"""Quebra documentos Markdown em chunks com id estável (fonte#slug)."""
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+_CERCA = re.compile(r"^\s*(```|~~~)")
+_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+_BLOCO_DE_CODIGO = re.compile(r"(```|~~~).*?\1", re.S)
+
+
+@dataclass(frozen=True)
+class Chunk:
+    """Um pedaço de documento. O id tem o formato fonte#slug, por exemplo glossario#receita-liquida."""
+
+    id: str
+    texto: str  # o que será devolvido ao modelo
+    fonte: str
+    titulo: str
+    metadados: dict = field(default_factory=dict, compare=False)
+
+    @property
+    def texto_busca(self) -&gt; str:
+        """O que entra no embedding: título e prosa limpa (sem código, sem '#' e sem '**').
+        O modelo só enxerga ~128 tokens e foi treinado em linguagem natural, não em Markdown."""
+        sem_codigo = _BLOCO_DE_CODIGO.sub("", self.texto)
+        linhas = [ln.strip() for ln in sem_codigo.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+        prosa = " ".join(linhas).replace("**", "")
+        return f"{self.titulo}. {prosa}".strip()
+
+
+def slugificar(texto: str) -&gt; str:
+    """'Receita líquida' -&gt; 'receita-liquida'; 'order_items' -&gt; 'order-items'."""
+    sem_acento = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", "-", sem_acento.lower()).strip("-") or "sem-titulo"
+
+
+def _achar_headings(linhas: list[str]) -&gt; list[tuple[int, int, str]]:
+    """(índice da linha, nível, título), ignorando '#' dentro de blocos de código."""
+    achados, dentro_do_codigo = [], False
+    for i, linha in enumerate(linhas):
+        if _CERCA.match(linha):
+            dentro_do_codigo = not dentro_do_codigo
+            continue
+        if dentro_do_codigo:
+            continue
+        m = _HEADING.match(linha)
+        if m:
+            achados.append((i, len(m.group(1)), m.group(2)))
+    return achados
+
+
+def escolher_nivel(headings: list[tuple[int, int, str]]) -&gt; int | None:
+    """O nível de heading mais alto que aparece pelo menos 2 vezes (o '# Título' do arquivo aparece uma só)."""
+    contagem = Counter(nivel for _, nivel, _ in headings)
+    candidatos = sorted(nivel for nivel, vezes in contagem.items() if vezes &gt;= 2)
+    return candidatos[0] if candidatos else None
+
+
+def _fatiar(texto: str, tamanho: int, sobreposicao: int) -&gt; list[str]:
+    """Janelas de até `tamanho` caracteres, com `sobreposicao`, preferindo cortar em quebra de linha."""
+    if sobreposicao &gt;= tamanho:
+        raise ValueError("a sobreposição precisa ser menor que o tamanho")
+    pedacos, inicio = [], 0
+    while inicio &lt; len(texto):
+        fim = min(inicio + tamanho, len(texto))
+        if fim &lt; len(texto):
+            corte = texto.rfind("\n", inicio + tamanho // 2, fim)
+            if corte != -1:
+                fim = corte
+        pedaco = texto[inicio:fim].strip()
+        if pedaco:
+            pedacos.append(pedaco)
+        if fim &gt;= len(texto):
+            break
+        inicio = max(fim - sobreposicao, inicio + 1)  # nunca anda para trás: garante progresso
+    return pedacos
+
+
+def chunkar_por_tamanho(texto: str, fonte: str, tamanho: int = 800, sobreposicao: int = 100,
+                        metadados: dict | None = None) -&gt; list[Chunk]:
+    """Chunking de tamanho fixo com sobreposição: o plano B para texto sem estrutura."""
+    return [
+        Chunk(id=f"{fonte}#trecho-{n}", texto=p, fonte=fonte, titulo=f"{fonte}, trecho {n}", metadados=dict(metadados or {}))
+        for n, p in enumerate(_fatiar(texto, tamanho, sobreposicao), start=1)
+    ]
+
+
+def chunkar_por_heading(markdown: str, fonte: str, nivel: int | None = None, max_chars: int = 1500,
+                        metadados: dict | None = None) -&gt; list[Chunk]:
+    """Um chunk por seção de heading. Seções maiores que max_chars são fatiadas (com o heading repetido)."""
+    linhas = markdown.splitlines()
+    headings = _achar_headings(linhas)
+    nivel = nivel or escolher_nivel(headings)
+    if nivel is None:  # documento sem estrutura: cai para tamanho fixo
+        return chunkar_por_tamanho(markdown, fonte, tamanho=max_chars, sobreposicao=max_chars // 10, metadados=metadados)
+
+    chunks: list[Chunk] = []
+    usados: Counter = Counter()
+    for i, n, titulo in headings:
+        if n != nivel:
+            continue
+        # a seção vai até o próximo heading do mesmo nível ou mais alto (sub-headings ficam dentro)
+        fim = next((j for j, m, _ in headings if j &gt; i and m &lt;= nivel), len(linhas))
+        secao = "\n".join(linhas[i:fim]).strip()
+        base = slugificar(titulo)
+        usados[base] += 1
+        slug = base if usados[base] == 1 else f"{base}-{usados[base]}"
+        if len(secao) &lt;= max_chars:
+            partes = [secao]
+        else:
+            corpo = "\n".join(linhas[i + 1:fim]).strip()
+            cabecalho = linhas[i].strip()
+            partes = [f"{cabecalho}\n{p}" for p in _fatiar(corpo, max_chars - len(cabecalho) - 1, max_chars // 10)]
+        for k, parte in enumerate(partes, start=1):
+            sufixo = "" if k == 1 else f"-p{k}"
+            chunks.append(Chunk(id=f"{fonte}#{slug}{sufixo}", texto=parte, fonte=fonte, titulo=titulo,
+                                metadados={**(metadados or {}), "nivel": nivel}))
+    return chunks
+
+
+def carregar_chunks(caminho: str | Path, fonte: str, **opcoes) -&gt; list[Chunk]:
+    """Lê um arquivo Markdown e devolve os chunks por heading."""
+    return chunkar_por_heading(Path(caminho).read_text(encoding="utf-8"), fonte, **opcoes)
+</code></pre></figure>
+<h3>Exemplo 3: embeddings, <code>rag/embeddings.py</code>, e o limite de 128 tokens</h3>
+<p>Três cuidados num arquivo pequeno: o <code>import</code> do fastembed é <strong>tardio</strong> (importar o módulo não deve custar segundos nem baixar nada), o modelo é carregado uma vez por processo (<code>lru_cache</code>) e a saída é <strong>sempre normalizada</strong>.</p>
+<figure class="codigo" data-arquivo="src/assistente/rag/embeddings.py"><pre><code class="language-python">"""Embeddings locais com fastembed: modelo multilíngue, 384 dimensões, roda na sua CPU."""
+from __future__ import annotations
+
+from functools import lru_cache
+
+import numpy as np
+
+MODELO_EMBEDDING = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+DIMENSOES = 384
+
+
+@lru_cache(maxsize=1)
+def _carregar_modelo():
+    """Carrega o modelo uma vez por processo. Na 1ª execução baixa ~220 MB para o cache local."""
+    from fastembed import TextEmbedding  # import tardio: importar o módulo não deve custar segundos
+
+    return TextEmbedding(MODELO_EMBEDDING)
+
+
+def normalizar(vetores: np.ndarray) -&gt; np.ndarray:
+    """Normalização L2: cada vetor passa a ter norma 1, e produto escalar vira cosseno."""
+    vetores = np.asarray(vetores, dtype=np.float32)
+    normas = np.linalg.norm(vetores, axis=-1, keepdims=True)
+    normas = np.where(normas == 0, 1.0, normas)  # evita divisão por zero em vetor nulo
+    return vetores / normas
+
+
+def embutir(textos: list[str]) -&gt; np.ndarray:
+    """Devolve uma matriz (n, 384) já normalizada, uma linha por texto."""
+    if not textos:
+        return np.zeros((0, DIMENSOES), dtype=np.float32)
+    bruto = np.array(list(_carregar_modelo().embed(textos)))
+    return normalizar(bruto)
+</code></pre></figure>
+<p>Agora o experimento do limite silencioso. Salve como <code>scripts/limite_embedding.py</code> e rode com <code>uv run python -m scripts.limite_embedding</code> (o <code>-m</code> coloca a raiz do projeto no caminho de importação):</p>
+<figure class="codigo" data-arquivo="scripts/limite_embedding.py"><pre><code class="language-python">"""Demonstra o limite silencioso de ~128 tokens do modelo de embedding."""
+import numpy as np
+
+from assistente.rag.embeddings import embutir
+
+introducao = "A receita líquida é a soma do preço de venda dos itens válidos. " * 3
+enchimento = " ".join(f"palavra{i}" for i in range(300))  # passa de 128 tokens com folga
+
+curto_a = introducao + enchimento + " cauda_unica_alfa"
+curto_b = introducao + enchimento + " cauda_unica_beta"
+outro = "Taxa de devolução: itens devolvidos divididos pelos itens não cancelados."
+
+va, vb, vo = embutir([curto_a, curto_b, outro])
+print("cosseno(a, b), textos que só diferem no final:", round(float(va @ vb), 4))
+print("cosseno(a, outro), assunto diferente:", round(float(va @ vo), 4))
+</code></pre></figure>
+<p><strong>Saída esperada</strong> (a 1ª execução também baixa o modelo; o primeiro número é exato, o segundo deve ser igual ou muito próximo no seu ambiente):</p>
+<figure class="codigo"><pre><code class="language-text">cosseno(a, b), textos que só diferem no final: 1.0
+cosseno(a, outro), assunto diferente: 0.3252</code></pre></figure>
+<p>O primeiro resultado é a prova: cosseno 1,0 entre dois textos <em>diferentes</em>. A cauda foi descartada. Se os seus chunks passam de ~128 tokens, tudo depois disso não existe para a busca.</p>
+
+<h3>Exemplo 4: o índice vetorial do zero, <code>rag/indice.py</code></h3>
+<p>Todo o "banco vetorial" é isto. <code>adicionar</code> calcula embeddings uma vez (offline). <code>buscar</code> embute a consulta e faz <code>self.vetores @ consulta</code>: um produto matriz-vetor que, com vetores normalizados, <em>é</em> o cosseno contra todos os chunks de uma vez. O parâmetro <code>filtro</code> aplica uma máscara antes de ranquear: chunks proibidos ficam com score <code>-inf</code> e nunca entram. O <code>embedder</code> é um parâmetro do construtor, o que permite testar com um embedder falso. <code>salvar</code>/<code>carregar</code> gravam a matriz em <code>.npz</code> e os chunks e metadados em <code>.json</code>.</p>
+<figure class="codigo" data-arquivo="src/assistente/rag/indice.py"><pre><code class="language-python">"""Índice vetorial do zero, só com numpy: busca exata por força bruta."""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from assistente.rag.chunking import Chunk
+from assistente.rag.embeddings import embutir, normalizar
+
+Embedder = Callable[[list[str]], np.ndarray]
+
+
+class IndiceVetorial:
+    """Guarda os chunks e uma matriz (n, d) de vetores normalizados. buscar() é um produto matriz-vetor."""
+
+    def __init__(self, embedder: Embedder = embutir, meta: dict | None = None) -&gt; None:
+        self.embedder = embedder
+        self.chunks: list[Chunk] = []
+        self.vetores = np.zeros((0, 0), dtype=np.float32)
+        self.meta: dict = dict(meta or {})
+
+    def __len__(self) -&gt; int:
+        return len(self.chunks)
+
+    def adicionar(self, chunks: list[Chunk]) -&gt; None:
+        """Calcula os embeddings (offline, uma vez) e anexa ao índice."""
+        if not chunks:
+            return
+        existentes = {c.id for c in self.chunks}
+        repetidos = [c.id for c in chunks if c.id in existentes]
+        if repetidos or len({c.id for c in chunks}) != len(chunks):
+            raise ValueError(f"ids de chunk repetidos: {repetidos or 'dentro do mesmo lote'}")
+        novos = self.embedder([c.texto_busca for c in chunks])
+        self.vetores = novos if len(self.chunks) == 0 else np.vstack([self.vetores, novos])
+        self.chunks.extend(chunks)
+
+    def buscar(self, vetor_ou_texto: str | np.ndarray, k: int = 3,
+               filtro: Callable[[Chunk], bool] | None = None) -&gt; list[tuple[Chunk, float]]:
+        """Os k chunks mais parecidos, como (chunk, cosseno). `filtro` restringe por metadados ANTES de ranquear."""
+        if len(self.chunks) == 0 or k &lt;= 0:
+            return []
+        if isinstance(vetor_ou_texto, str):
+            consulta = self.embedder([vetor_ou_texto])[0]
+        else:
+            consulta = normalizar(vetor_ou_texto)
+        scores = self.vetores @ consulta  # cosseno, porque tudo está normalizado
+        if filtro is not None:
+            permitido = np.array([bool(filtro(c)) for c in self.chunks])
+            scores = np.where(permitido, scores, -np.inf)
+        # ordenação completa e estável: simples e determinística (para milhões de vetores, use ANN)
+        ordem = np.argsort(-scores, kind="stable")[:k]
+        return [(self.chunks[i], float(scores[i])) for i in ordem if np.isfinite(scores[i])]
+
+    def salvar(self, caminho: str | Path) -&gt; None:
+        """Grava &lt;caminho&gt;.npz (vetores) e &lt;caminho&gt;.json (chunks e metadados do índice)."""
+        base = str(caminho)
+        Path(base).parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(base + ".npz", vetores=self.vetores)
+        dados = {"meta": self.meta, "chunks": [asdict(c) for c in self.chunks]}
+        Path(base + ".json").write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    @classmethod
+    def carregar(cls, caminho: str | Path, embedder: Embedder = embutir) -&gt; "IndiceVetorial":
+        """Lê o que salvar() gravou. Levanta FileNotFoundError se o índice ainda não existe."""
+        base = str(caminho)
+        dados = json.loads(Path(base + ".json").read_text(encoding="utf-8"))
+        indice = cls(embedder=embedder, meta=dados["meta"])
+        indice.chunks = [Chunk(**c) for c in dados["chunks"]]
+        with np.load(base + ".npz") as arquivo:
+            indice.vetores = arquivo["vetores"]
+        return indice
+</code></pre></figure>
+<aside class="callout dica"><strong class="callout-titulo">Dica</strong>
+<p>A ordenação usa <code>np.argsort(-scores, kind="stable")</code> sobre todos os scores: simples e determinística (empates saem sempre na mesma ordem). Para milhões de vetores, o certo é <code>np.argpartition</code> (só os top-k) ou um índice ANN; para 12 chunks, a ordenação completa é imperceptível.</p></aside>
+
+<h3>Exemplo 5: a busca, <code>rag/buscar.py</code></h3>
+<p>Três responsabilidades. <code>construir_indice</code> é a indexação offline. <code>obter_indice</code> decide, na consulta, se usa o índice em memória, o do disco ou reconstrói: a decisão é o <strong>hash das fontes</strong> (mais o nome do modelo e uma versão do chunking), então editar o glossário, trocar o modelo ou mudar a lógica de chunking invalida o índice sozinho. <code>buscar_definicoes</code> é a consulta online e devolve <code>Trecho</code> (a assinatura da SPEC: <code>id, texto, fonte, titulo, score</code>). O <code>main()</code> permite testar pela linha de comando.</p>
+<figure class="codigo" data-arquivo="src/assistente/rag/buscar.py"><pre><code class="language-python">"""Busca de definições (RAG básico, Dia 5): índice vetorial sobre os documentos do projeto."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from assistente.rag.chunking import carregar_chunks
+from assistente.rag.embeddings import MODELO_EMBEDDING, embutir
+from assistente.rag.indice import Embedder, IndiceVetorial
+
+RAIZ = Path(os.getenv("RAIZ_PROJETO", Path.cwd()))
+CAMINHO_INDICE = RAIZ / "data" / "indice_docs"
+VERSAO_CHUNKING = 1  # some 1 quando mudar a lógica de chunking: força a reconstrução do índice
+
+
+@dataclass
+class Trecho:
+    """Um resultado de busca, pronto para ir ao modelo ou à interface."""
+
+    id: str
+    texto: str
+    fonte: str
+    titulo: str
+    score: float
+
+
+def fontes_padrao() -&gt; dict[str, Path]:
+    """Nome da fonte -&gt; arquivo Markdown. No Dia 6 o schema entra aqui como segunda fonte."""
+    return {"glossario": RAIZ / "docs" / "glossario_negocio.md"}
+
+
+def hash_fontes(fontes: dict[str, Path]) -&gt; str:
+    """Impressão digital das fontes: se algo mudar, o índice salvo está velho."""
+    h = hashlib.sha256(f"{MODELO_EMBEDDING}|{VERSAO_CHUNKING}".encode())
+    for nome in sorted(fontes):
+        h.update(nome.encode())
+        h.update(Path(fontes[nome]).read_bytes())
+    return h.hexdigest()[:16]
+
+
+def construir_indice(fontes: dict[str, Path] | None = None, *, embedder: Embedder = embutir) -&gt; IndiceVetorial:
+    """Indexação OFFLINE: lê, quebra em chunks, calcula embeddings."""
+    fontes = fontes or fontes_padrao()
+    indice = IndiceVetorial(embedder=embedder, meta={"hash_fontes": hash_fontes(fontes), "modelo": MODELO_EMBEDDING})
+    for nome, caminho in fontes.items():
+        indice.adicionar(carregar_chunks(caminho, nome))
+    return indice
+
+
+_INDICE: IndiceVetorial | None = None
+
+
+def obter_indice(*, recarregar: bool = False) -&gt; IndiceVetorial:
+    """Devolve o índice: da memória, do disco (se as fontes não mudaram) ou reconstruído."""
+    global _INDICE
+    if _INDICE is not None and not recarregar:
+        return _INDICE
+    fontes = fontes_padrao()
+    if not recarregar:
+        try:
+            salvo = IndiceVetorial.carregar(CAMINHO_INDICE)
+            if salvo.meta.get("hash_fontes") == hash_fontes(fontes):
+                _INDICE = salvo
+                return salvo
+        except FileNotFoundError:
+            pass  # primeira execução: constrói abaixo
+    _INDICE = construir_indice(fontes)
+    _INDICE.salvar(CAMINHO_INDICE)
+    return _INDICE
+
+
+def buscar_definicoes(consulta: str, k: int = 3, *, indice: IndiceVetorial | None = None) -&gt; list[Trecho]:
+    """Consulta ONLINE: embute a pergunta e devolve os k trechos mais próximos."""
+    if indice is None:
+        indice = obter_indice()
+    return [
+        Trecho(id=c.id, texto=c.texto, fonte=c.fonte, titulo=c.titulo, score=s)
+        for c, s in indice.buscar(consulta, k)
+    ]
+
+
+def main() -&gt; None:
+    ap = argparse.ArgumentParser(description="Busca no índice de documentos.")
+    ap.add_argument("consulta")
+    ap.add_argument("-k", type=int, default=3)
+    ap.add_argument("--reconstruir", action="store_true", help="ignora o índice salvo e reconstrói")
+    args = ap.parse_args()
+    if args.reconstruir:
+        obter_indice(recarregar=True)
+    for t in buscar_definicoes(args.consulta, args.k):
+        print(f"{t.score:5.2f}  {t.id}")
+
+
+if __name__ == "__main__":
+    main()
+</code></pre></figure>
+<p>Teste pela linha de comando (na 1ª vez constrói e salva o índice em <code>data/</code>):</p>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -m assistente.rag.buscar "quanto cada compra rende em média"
+uv run python -m assistente.rag.buscar "faturamento total do ano"</code></pre></figure>
+<p><strong>Saída observada</strong> com este glossário e este modelo (a ordem exata e os scores podem diferir um pouco entre ambientes; o que importa é o padrão):</p>
+<figure class="codigo"><pre><code class="language-text"> 0.59  glossario#ticket-medio
+ 0.53  glossario#margem-bruta
+ 0.45  glossario#receita-liquida
+
+ 0.42  glossario#margem-bruta
+ 0.37  glossario#receita-liquida
+ 0.36  glossario#data-de-referencia-da-venda</code></pre></figure>
+<p>Leia isso com atenção. A primeira consulta ("quanto cada compra rende em média") não compartilha palavras com "ticket médio" e mesmo assim o encontra no topo: é o embedding funcionando. A segunda ("faturamento total do ano") tem a palavra "faturamento" literalmente no texto de <em>Receita líquida</em> e mesmo assim o modelo coloca <em>margem-bruta</em> na frente: é o embedding falhando. Os dois comportamentos são normais num modelo pequeno, e é por isso que a recuperação precisa ser <strong>medida</strong>.</p>
+
+<h3>Exemplo 6: a ferramenta e as variantes de prompt</h3>
+<p>Acrescente o bloco abaixo ao <strong>final</strong> do <code>ferramentas.py</code> do Dia 3. A função devolve texto (não JSON) com o id de cada trecho entre colchetes, para o modelo poder citá-lo. O <code>import</code> tardio mantém o registry leve: a ferramenta só carrega numpy e o modelo na primeira chamada de verdade. A função <code>nomes_para_prompt</code> existe para o experimento ficar limpo: no <code>v3</code> o modelo <strong>não vê</strong> a ferramenta, no <code>v3-rag</code> vê.</p>
+<figure class="codigo" data-arquivo="src/assistente/ferramentas.py (acrescentar no final)"><pre><code class="language-python"># ---------------------------------------------------------------------------
+# Dia 5: a ferramenta buscar_definicoes (acrescente no FINAL de ferramentas.py)
+# ---------------------------------------------------------------------------
+def _buscar_definicoes(consulta: str) -&gt; str:
+    """Busca no glossário e devolve os trechos com id, para o modelo poder citá-los."""
+    # import tardio: só carrega numpy e o modelo de embedding quando a ferramenta é usada de verdade
+    from assistente.rag.buscar import buscar_definicoes
+
+    trechos = buscar_definicoes(consulta, k=3)
+    if not trechos:
+        return "Nenhuma definição encontrada para essa consulta."
+    return "\n\n".join(f"[{t.id}] (similaridade {t.score:.2f})\n{t.texto}" for t in trechos)
+
+
+registrar(Ferramenta(
+    nome="buscar_definicoes",
+    descricao=(
+        "Busca no glossário de negócio a definição oficial de um termo (receita líquida, pedido válido, "
+        "ticket médio, cliente ativo, taxa de devolução, margem bruta...) e a regra de cálculo em termos "
+        "de colunas. Use ANTES de escrever SQL que dependa de uma definição de negócio. "
+        "Devolve até 3 trechos, cada um com um id entre colchetes."
+    ),
+    schema={
+        "type": "object",
+        "properties": {"consulta": {"type": "string", "description": "O termo ou a pergunta de negócio, em português"}},
+        "required": ["consulta"],
+        "additionalProperties": False,
+    },
+    funcao=_buscar_definicoes,
+))
+
+
+def nomes_para_prompt(versao: str) -&gt; list[str]:
+    """Quais ferramentas o agente enxerga em cada versão do prompt: assim o A/B com e sem RAG fica limpo."""
+    base = ["executar_sql_seguro"]
+    return base + ["buscar_definicoes"] if versao.endswith("-rag") else base
+</code></pre></figure>
+<p>O schema tem uma única propriedade obrigatória e <code>additionalProperties: False</code>, como o contrato do registry exige (o <code>definicoes()</code> acrescenta <code>strict: True</code>). Agora as variantes de prompt, ao <strong>final</strong> do <code>prompts.py</code> (depois do bloco do Dia 4):</p>
+<figure class="codigo" data-arquivo="src/assistente/prompts.py (acrescentar no final)"><pre><code class="language-python"># ---------------------------------------------------------------------------
+# Dia 5: duas variantes da v3 para comparar "RAG" com "glossário inteiro no prompt"
+# ---------------------------------------------------------------------------
+import os
+from pathlib import Path
+
+REGRA_RAG = """\
+&lt;uso_do_glossario&gt;
+Antes de escrever SQL que dependa de um termo de negócio (receita, faturamento, pedido válido, ticket médio, cliente ativo, taxa de devolução, margem...), chame a ferramenta buscar_definicoes com o termo e siga a regra de cálculo que ela devolver. Se o glossário e as regras gerais acima divergirem, vale o glossário. Cite na resposta o id do trecho usado, entre colchetes. Se o glossário não tiver o termo, diga a premissa que adotou.
+&lt;/uso_do_glossario&gt;"""
+
+REGRA_GLOSSARIO_INTEIRO = """\
+Acima está o glossário de negócio completo. Siga as regras de cálculo dele. Se o glossário e as regras gerais divergirem, vale o glossário. Se o termo não estiver no glossário, diga a premissa que adotou."""
+
+PROMPTS["v3-rag"] = PROMPTS["v3"] + "\n\n" + REGRA_RAG
+
+
+def _glossario_texto() -&gt; str | None:
+    caminho = Path(os.getenv("RAIZ_PROJETO", Path.cwd())) / "docs" / "glossario_negocio.md"
+    return caminho.read_text(encoding="utf-8") if caminho.exists() else None
+
+
+_glossario = _glossario_texto()
+if _glossario:  # sem o arquivo (por exemplo, fora da raiz do projeto) a variante simplesmente não existe
+    PROMPTS["v3-glossario"] = f"{PROMPTS['v3']}\n\n&lt;glossario&gt;\n{_glossario}\n&lt;/glossario&gt;\n\n{REGRA_GLOSSARIO_INTEIRO}"
+</code></pre></figure>
+<p>A <code>v3-rag</code> acrescenta uma instrução curta de <em>quando</em> chamar a ferramenta e de citar o id. A <code>v3-glossario</code> embute o glossário inteiro entre tags XML, no final do prompt (a parte estável antes e o glossário depois; o texto da pergunta vem na mensagem do usuário, não no <code>system</code>). Se o arquivo não existe, a variante simplesmente não é criada: nenhum erro de importação por causa de um documento ausente.</p>
+<p>Por último, o ponto em que o seu código do Dia 3 pode diferir do meu: <strong>como o <code>agente_sql.py</code> escolhe as ferramentas que envia ao modelo</strong>. Procure no arquivo a linha que monta o argumento <code>tools=</code>. Se for uma lista fixa, troque; se já chamar <code>definicoes()</code> sem argumentos, mude para a forma com <code>nomes_para_prompt</code>, senão <em>todas</em> as versões de prompt veriam a ferramenta e o seu A/B ficaria sujo.</p>
+<figure class="codigo"><pre><code class="language-python"># antes (Dia 3): só a ferramenta de SQL
+tools = definicoes(["executar_sql_seguro"])
+
+# depois (Dia 5): as ferramentas dependem da versão do prompt
+from assistente.ferramentas import definicoes, nomes_para_prompt
+
+tools = definicoes(nomes_para_prompt(versao_prompt))</code></pre></figure>
+
+<h3>Exemplo 7: testes offline</h3>
+<p>O <code>conftest.py</code> define um <strong>embedder falso</strong>: um saco de palavras com <em>hashing</em> (cada palavra cai numa das 256 posições, via <code>md5</code>, que é estável entre execuções; o <code>hash()</code> do Python não é). Textos que compartilham palavras ficam próximos: suficiente para testar a <em>mecânica</em> da busca (ordenação, filtro, persistência) sem o modelo de 220 MB. O que o embedder falso <strong>não</strong> testa é a qualidade semântica: para isso existe o <code>testar_busca.py</code> com o modelo real.</p>
+<figure class="codigo" data-arquivo="tests/conftest.py"><pre><code class="language-python">"""Fixtures compartilhadas: um embedder falso, determinístico, que dispensa o modelo de 220 MB."""
+import hashlib
+import re
+import unicodedata
+
+import numpy as np
+import pytest
+
+DIMENSOES_FALSAS = 256
+
+
+def _palavras(texto: str) -&gt; list[str]:
+    sem_acento = "".join(c for c in unicodedata.normalize("NFKD", texto.lower()) if not unicodedata.combining(c))
+    return re.findall(r"[a-z0-9_]+", sem_acento)
+
+
+def embedder_falso(textos: list[str]) -&gt; np.ndarray:
+    """Saco de palavras com hashing: textos que compartilham palavras ficam próximos. Só para testes."""
+    matriz = np.zeros((len(textos), DIMENSOES_FALSAS), dtype=np.float32)
+    for i, texto in enumerate(textos):
+        for palavra in _palavras(texto):
+            h = int(hashlib.md5(palavra.encode()).hexdigest(), 16)  # md5 é estável entre execuções (hash() não é)
+            matriz[i, h % DIMENSOES_FALSAS] += 1.0
+    normas = np.linalg.norm(matriz, axis=1, keepdims=True)
+    return matriz / np.where(normas == 0, 1.0, normas)
+
+
+@pytest.fixture
+def embedder():
+    return embedder_falso
+</code></pre></figure>
+<figure class="codigo" data-arquivo="tests/test_rag_basico.py"><pre><code class="language-python">"""Testes offline do RAG básico (Dia 5): chunking, índice, busca e ferramenta. Sem baixar modelo."""
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from assistente import ferramentas
+from assistente.rag import buscar as modulo_buscar
+from assistente.rag.buscar import buscar_definicoes, construir_indice
+from assistente.rag.chunking import Chunk, carregar_chunks, chunkar_por_heading, chunkar_por_tamanho, slugificar
+from assistente.rag.embeddings import normalizar
+from assistente.rag.indice import IndiceVetorial
+
+GLOSSARIO = Path("docs/glossario_negocio.md")
+
+DOC = """# Título do arquivo
+
+Introdução solta, que não pertence a nenhum termo.
+
+## Receita líquida
+
+**Definição:** soma dos itens válidos.
+```sql
+# isto é um comentário dentro do código, não um heading
+SELECT SUM(sale_price) FROM order_items
+```
+
+### Detalhe
+
+A subseção fica dentro do chunk do termo.
+
+## Ticket médio
+
+**Definição:** receita dividida por pedidos.
+"""
+
+
+# ---------- chunking ----------
+def test_slugificar():
+    assert slugificar("Receita líquida") == "receita-liquida"
+    assert slugificar("order_items") == "order-items"
+    assert slugificar("  ") == "sem-titulo"
+
+
+def test_heading_ignora_codigo_e_mantem_subsecoes():
+    chunks = chunkar_por_heading(DOC, "doc")
+    assert [c.id for c in chunks] == ["doc#receita-liquida", "doc#ticket-medio"]
+    assert "# isto é um comentário" in chunks[0].texto  # o '#' do SQL não virou heading
+    assert "A subseção fica dentro" in chunks[0].texto
+    assert "Introdução solta" not in " ".join(c.texto for c in chunks)
+
+
+def test_nivel_e_escolhido_automaticamente():
+    doc = "# Schema\n\n## Tabelas\n\n### orders\nid, status\n\n### users\nid, email\n"
+    assert [c.id for c in chunkar_por_heading(doc, "schema")] == ["schema#orders", "schema#users"]
+
+
+def test_secao_longa_e_fatiada_repetindo_o_heading():
+    corpo = "\n".join(f"Linha {i} com algum texto de preenchimento." for i in range(60))
+    chunks = chunkar_por_heading(f"# T\n\n## Seção grande\n\n{corpo}\n\n## Outra\n\ncurta\n", "doc", max_chars=400)
+    grandes = [c for c in chunks if c.titulo == "Seção grande"]
+    assert len(grandes) &gt; 2
+    assert grandes[0].id == "doc#secao-grande" and grandes[1].id == "doc#secao-grande-p2"
+    assert all(c.texto.startswith("## Seção grande") for c in grandes)
+    assert all(len(c.texto) &lt;= 400 for c in grandes)
+    assert len({c.id for c in chunks}) == len(chunks)
+
+
+def test_sem_headings_cai_para_tamanho_fixo_com_sobreposicao():
+    texto = ("palavra " * 200).strip()
+    chunks = chunkar_por_heading(texto, "doc", max_chars=300)
+    assert len(chunks) &gt;= 5 and chunks[0].id == "doc#trecho-1"
+    assert chunks[0].texto[-20:] in chunks[1].texto or chunks[1].texto[:20] in chunks[0].texto  # sobreposição
+    with pytest.raises(ValueError):
+        chunkar_por_tamanho(texto, "doc", tamanho=100, sobreposicao=100)
+
+
+def test_texto_busca_nao_leva_codigo_nem_marcas_de_markdown():
+    chunk = chunkar_por_heading(DOC, "doc")[0]
+    assert "SELECT" not in chunk.texto_busca and "**" not in chunk.texto_busca and "##" not in chunk.texto_busca
+    assert chunk.texto_busca.startswith("Receita líquida. Definição: soma dos itens válidos.")
+
+
+# ---------- embeddings: a matemática ----------
+def test_normalizar_faz_cosseno_virar_produto_escalar_e_preserva_a_ordem():
+    rng = np.random.default_rng(0)
+    base, consulta = rng.normal(size=(50, 16)), rng.normal(size=16)
+    nb, nc = normalizar(base), normalizar(consulta)
+    assert np.allclose(np.linalg.norm(nb, axis=1), 1.0, atol=1e-6)
+    cosseno = (base @ consulta) / (np.linalg.norm(base, axis=1) * np.linalg.norm(consulta))
+    assert np.allclose(nb @ nc, cosseno, atol=1e-5)
+    por_l2 = np.argsort(np.linalg.norm(nb - nc, axis=1))
+    assert list(por_l2) == list(np.argsort(-(nb @ nc)))  # normalizados: menor distância = maior cosseno
+
+
+# ---------- índice ----------
+def _indice(embedder):
+    indice = IndiceVetorial(embedder=embedder)
+    indice.adicionar(chunkar_por_heading(DOC, "doc"))
+    return indice
+
+
+def test_busca_devolve_o_chunk_mais_parecido(embedder):
+    indice = _indice(embedder)
+    melhor, score = indice.buscar("ticket médio por pedido", k=1)[0]
+    assert melhor.id == "doc#ticket-medio" and 0 &lt; score &lt;= 1.0001
+    assert len(indice.buscar("qualquer coisa", k=10)) == 2  # k maior que o índice não quebra
+    assert indice.buscar("x", k=0) == []
+
+
+def test_filtro_por_metadados_age_antes_do_ranking(embedder):
+    indice = IndiceVetorial(embedder=embedder)
+    indice.adicionar([
+        Chunk("a#1", "ticket médio por pedido", "a", "Público", {"acesso": "publico"}),
+        Chunk("a#2", "ticket médio por pedido de rh", "a", "Restrito", {"acesso": "restrito"}),
+    ])
+    todos = indice.buscar("ticket médio", k=2)
+    publicos = indice.buscar("ticket médio", k=2, filtro=lambda c: c.metadados["acesso"] == "publico")
+    assert len(todos) == 2 and [c.id for c, _ in publicos] == ["a#1"]
+
+
+def test_salvar_e_carregar_preservam_resultados(embedder, tmp_path):
+    indice = _indice(embedder)
+    indice.meta["hash_fontes"] = "abc"
+    indice.salvar(tmp_path / "pasta" / "indice")
+    recarregado = IndiceVetorial.carregar(tmp_path / "pasta" / "indice", embedder=embedder)
+    assert recarregado.meta["hash_fontes"] == "abc"
+    assert [c.id for c, _ in recarregado.buscar("receita líquida", 2)] == [c.id for c, _ in indice.buscar("receita líquida", 2)]
+    with pytest.raises(FileNotFoundError):
+        IndiceVetorial.carregar(tmp_path / "nao_existe")
+
+
+# ---------- glossário real e busca ----------
+def test_glossario_tem_pelo_menos_10_termos_bem_formados():
+    chunks = carregar_chunks(GLOSSARIO, "glossario")
+    assert 10 &lt;= len(chunks) &lt;= 14
+    assert len({c.id for c in chunks}) == len(chunks)
+    assert "glossario#receita-liquida" in {c.id for c in chunks}
+    for c in chunks:
+        assert "**Definição:**" in c.texto and "**Sinônimos:**" in c.texto, c.id
+
+
+def test_buscar_definicoes_com_embedder_falso(embedder):
+    indice = construir_indice({"glossario": GLOSSARIO}, embedder=embedder)
+    trechos = buscar_definicoes("devolucao de itens devolvidos", k=3, indice=indice)
+    assert trechos[0].id == "glossario#taxa-de-devolucao"
+    assert trechos[0].fonte == "glossario" and trechos[0].score &gt;= trechos[1].score
+
+
+# ---------- ferramenta ----------
+def test_ferramenta_buscar_definicoes_devolve_texto_com_ids(monkeypatch, embedder):
+    indice = construir_indice({"glossario": GLOSSARIO}, embedder=embedder)
+    monkeypatch.setattr(modulo_buscar, "obter_indice", lambda **_: indice)
+    conteudo, is_error = ferramentas.executar("buscar_definicoes", {"consulta": "ticket medio por pedido"})
+    assert is_error is False
+    assert "[glossario#ticket-medio]" in conteudo
+
+
+def test_ferramentas_por_versao_do_prompt():
+    assert ferramentas.nomes_para_prompt("v3") == ["executar_sql_seguro"]
+    assert ferramentas.nomes_para_prompt("v3-rag") == ["executar_sql_seguro", "buscar_definicoes"]
+
+
+# ---------- opcional: modelo real (lento na 1ª vez, baixa ~220 MB) ----------
+@pytest.mark.skipif(not os.getenv("TESTE_FASTEMBED"), reason="defina TESTE_FASTEMBED=1 para rodar com o modelo real")
+def test_embeddings_reais_tem_384_dimensoes_e_estao_normalizados():
+    from assistente.rag.embeddings import embutir
+
+    vetores = embutir(["receita líquida", "faturamento"])
+    assert vetores.shape == (2, 384)
+    assert np.allclose(np.linalg.norm(vetores, axis=1), 1.0, atol=1e-5)
+</code></pre></figure>
+<figure class="codigo" data-arquivo="tests/test_prompts_d5.py"><pre><code class="language-python">"""Variantes de prompt do Dia 5."""
+from assistente.prompts import PROMPTS
+
+
+def test_variante_rag_so_acrescenta_e_manda_chamar_a_ferramenta():
+    assert PROMPTS["v3-rag"].startswith(PROMPTS["v3"])
+    assert "buscar_definicoes" in PROMPTS["v3-rag"]
+    assert "{" not in PROMPTS["v3-rag"][len(PROMPTS["v3"]):]
+
+
+def test_variante_com_glossario_inteiro_contem_todos_os_termos():
+    assert PROMPTS["v3-glossario"].startswith(PROMPTS["v3"])
+    for termo in ("Receita líquida", "Ticket médio", "Taxa de devolução", "Margem bruta"):
+        assert termo in PROMPTS["v3-glossario"]
+</code></pre></figure>
+<p>Repare no último teste do arquivo principal: ele só roda se você definir <code>TESTE_FASTEMBED=1</code> (<code>$env:TESTE_FASTEMBED = "1"</code> no PowerShell). É a convenção para testes lentos ou que dependem de download: ficam fora do caminho rápido e entram quando você quer.</p>
+
+<h3>Exemplo 8: medindo a recuperação, <code>scripts/testar_busca.py</code></h3>
+<p>Catorze consultas com o termo esperado. O script calcula a <strong>posição</strong> do termo certo no ranking completo e resume em <em>hit@1</em> (acertou no topo), <em>hit@3</em> (está nos três primeiros, que é o que o agente recebe) e <em>MRR</em> (média de 1/posição, que premia posições altas). É a semente do <code>rodar_recuperacao.py</code> do Dia 6.</p>
+<figure class="codigo" data-arquivo="scripts/testar_busca.py"><pre><code class="language-python">"""Teste rápido de recuperação do glossário: hit@1, hit@3 e MRR numa lista pequena de consultas."""
+from assistente.rag.buscar import buscar_definicoes, obter_indice
+
+# (consulta, slug do termo que deveria aparecer)
+CONSULTAS = [
+    ("faturamento total do ano", "receita-liquida"),
+    ("quanto cada compra rende em média", "ticket-medio"),
+    ("qual a porcentagem de itens que voltam", "taxa-de-devolucao"),
+    ("lucro bruto por categoria", "margem-bruta"),
+    ("quantos compradores tivemos no mês", "cliente-ativo"),
+    ("de qual canal vêm os usuários", "canal-de-aquisicao"),
+    ("qual a data usada para definir o período de uma venda", "data-de-referencia-da-venda"),
+    ("como contar clientes que compraram pela primeira vez", "novo-cliente"),
+    ("percentual de cancelamentos", "taxa-de-cancelamento"),
+    ("unidades vendidas", "item-vendido"),
+    ("AOV", "ticket-medio"),
+    ("margem sobre vendas em percentual", "margem-bruta-percentual"),
+    ("número de pedidos", "pedido-valido"),
+    ("receita", "receita-liquida"),
+]
+
+
+def main() -&gt; None:
+    indice = obter_indice()
+    posicoes = []
+    for consulta, esperado in CONSULTAS:
+        ids = [t.id for t in buscar_definicoes(consulta, k=len(indice), indice=indice)]  # ranking completo
+        posicao = ids.index(f"glossario#{esperado}") + 1
+        posicoes.append(posicao)
+        print(f"posição {posicao:&gt;2}  {consulta!r}  (esperado: {esperado})")
+    n = len(posicoes)
+    print(f"\nhit@1 = {sum(p == 1 for p in posicoes)}/{n}   hit@3 = {sum(p &lt;= 3 for p in posicoes)}/{n}   "
+          f"MRR = {sum(1 / p for p in posicoes) / n:.2f}")
+
+
+if __name__ == "__main__":
+    main()
+</code></pre></figure>
+<p><strong>Saída observada</strong> (modelo multilíngue do fastembed, glossário desta página; o seu resultado deve ser igual ou muito próximo):</p>
+<figure class="codigo"><pre><code class="language-text">posição  2  'faturamento total do ano'  (esperado: receita-liquida)
+posição  1  'quanto cada compra rende em média'  (esperado: ticket-medio)
+posição  1  'qual a porcentagem de itens que voltam'  (esperado: taxa-de-devolucao)
+posição  1  'lucro bruto por categoria'  (esperado: margem-bruta)
+posição  3  'quantos compradores tivemos no mês'  (esperado: cliente-ativo)
+posição  1  'de qual canal vêm os usuários'  (esperado: canal-de-aquisicao)
+posição  1  'qual a data usada para definir o período de uma venda'  (esperado: data-de-referencia-da-venda)
+posição  1  'como contar clientes que compraram pela primeira vez'  (esperado: novo-cliente)
+posição  1  'percentual de cancelamentos'  (esperado: taxa-de-cancelamento)
+posição  2  'unidades vendidas'  (esperado: item-vendido)
+posição  1  'AOV'  (esperado: ticket-medio)
+posição  1  'margem sobre vendas em percentual'  (esperado: margem-bruta-percentual)
+posição  1  'número de pedidos'  (esperado: pedido-valido)
+posição  1  'receita'  (esperado: receita-liquida)
+
+hit@1 = 11/14   hit@3 = 14/14   MRR = 0.88</code></pre></figure>
+<aside class="callout aviso"><strong class="callout-titulo">⚠️ Leia esses números com o que você aprendeu ontem</strong>
+<p>São 14 consultas que <em>eu escrevi depois de ler o glossário</em>, portanto otimistas, e 11/14 tem um intervalo de Wilson de 52% a 92%. Uma mudança de "dois acertos" é ruído (Dia 4). Use o número para <strong>detectar regressões e comparar variantes grosseiras</strong>, não para ajuste fino. E note que "hit@3 = 14/14" aqui é fácil: com só 12 termos, três candidatos já são um quarto do glossário.</p></aside>
+</section>
+
+<!-- ============ PRÁTICA ============ -->
+<section class="secao" id="pratica">
+<h2>Prática guiada</h2>
+<p>Siga na ordem, na raiz do repositório <code>assistente-analitico-ia</code>, no PowerShell. Marque cada passo quando o resultado esperado aparecer.</p>
+
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d05-t1" data-progress> <strong>Passo 1: dependências.</strong> <code>uv add numpy fastembed</code> e <code>uv run python -c "import numpy, fastembed; print('ok')"</code> (esperado: <code>ok</code>). Fixe o cache do modelo: <code>[Environment]::SetEnvironmentVariable("FASTEMBED_CACHE_PATH", "$HOME\.cache\fastembed", "User")</code> (vale para novos terminais) e acrescente <code>data/</code> ao <code>.gitignore</code>.</label></li>
+  <li><label><input type="checkbox" id="d05-t2" data-progress> <strong>Passo 2: glossário.</strong> Crie <code>docs/glossario_negocio.md</code> (Exemplo 1). Verifique: <code>(Select-String -Path docs\glossario_negocio.md -Pattern '^## ').Count</code>. Esperado: <code>12</code>.</label></li>
+  <li><label><input type="checkbox" id="d05-t3" data-progress> <strong>Passo 3: teste o glossário como código.</strong> Rode no BigQuery os três SQL do glossário. A receita líquida de um ano deve bater com a soma mensal de <code>q06</code> (Dia 4); o ticket médio com o gabarito de <code>q02</code>. Se não baterem, glossário e golden dataset discordam: corrija um dos dois.</label></li>
+  <li><label><input type="checkbox" id="d05-t4" data-progress> <strong>Passo 4: chunking.</strong> Crie <code>rag/__init__.py</code> (vazio) e <code>chunking.py</code>. Verifique: <code>uv run python -c "from assistente.rag.chunking import carregar_chunks; print([c.id for c in carregar_chunks('docs/glossario_negocio.md', 'glossario')])"</code>. Esperado: 12 ids, de <code>glossario#receita-liquida</code> a <code>glossario#data-de-referencia-da-venda</code>.</label></li>
+  <li><label><input type="checkbox" id="d05-t5" data-progress> <strong>Passo 5: embeddings.</strong> Crie <code>embeddings.py</code> e <code>scripts/limite_embedding.py</code>; rode <code>uv run python -m scripts.limite_embedding</code>. Esperado: download do modelo (~220 MB, uma vez) e cosseno 1.0 na primeira linha.</label></li>
+  <li><label><input type="checkbox" id="d05-t6" data-progress> <strong>Passo 6: índice, busca e testes.</strong> Crie <code>indice.py</code>, <code>buscar.py</code>, <code>tests/conftest.py</code> e <code>tests/test_rag_basico.py</code>; rode <code>uv run pytest tests/test_rag_basico.py -q</code>. Esperado: tudo verde, com 1 teste skipped (o do modelo real).</label></li>
+  <li><label><input type="checkbox" id="d05-t7" data-progress> <strong>Passo 7: construir o índice.</strong> <code>uv run python -m assistente.rag.buscar "quanto cada compra rende em média"</code>. Esperado: <code>glossario#ticket-medio</code> no topo e os arquivos <code>data\indice_docs.npz</code> e <code>.json</code> criados. Rode de novo: carrega do disco, bem mais rápido.</label></li>
+  <li><label><input type="checkbox" id="d05-t8" data-progress> <strong>Passo 8: medir a recuperação.</strong> Crie <code>scripts/testar_busca.py</code> e rode <code>uv run python -m scripts.testar_busca</code>. Esperado: hit@1, hit@3 e MRR próximos dos do Exemplo 8. Anote no diário.</label></li>
+  <li><label><input type="checkbox" id="d05-t9" data-progress> <strong>Passo 9: ferramenta e prompts.</strong> Acrescente os blocos do Exemplo 6 a <code>ferramentas.py</code> e <code>prompts.py</code> e ajuste o <code>tools=</code> do <code>agente_sql.py</code>. Verifique: <code>uv run python -c "from assistente.ferramentas import definicoes, nomes_para_prompt; print([d['name'] for d in definicoes(nomes_para_prompt('v3-rag'))])"</code>. Esperado: <code>['executar_sql_seguro', 'buscar_definicoes']</code>. Crie <code>tests/test_prompts_d5.py</code> e rode <code>uv run pytest -q</code>: verde.</label></li>
+  <li><label><input type="checkbox" id="d05-t10" data-progress> <strong>Passo 10: o agente usa a ferramenta?</strong> A CLI do Dia 3 usa o prompt padrão, então chame pelo Python: <code>uv run python -c "from assistente.agente_sql import perguntar_dados; r = perguntar_dados('Qual foi o ticket médio em 2024?', versao_prompt='v3-rag'); print(r.resposta); print(r.passos)"</code>. Esperado: nos <code>passos</code>, <code>buscar_definicoes</code> antes de <code>executar_sql_seguro</code>, e a resposta citando <code>[glossario#ticket-medio]</code>. Se não chamar, revise o Passo 9 antes de culpar o modelo.</label></li>
+  <li><label><input type="checkbox" id="d05-t11" data-progress> <strong>Passo 11: três rodadas.</strong> No dev, mesmo modelo, <code>--repeticoes 2</code>: <code>uv run python -m evals.rodar_evals --prompt v3-rag --split dev --repeticoes 2</code>, e o mesmo com <code>v3</code> e <code>v3-glossario</code>. Rode o <code>v3</code> de novo se o do Dia 4 for de outro dia (gabaritos relativos mudam). Esperado: três arquivos em <code>evals\resultados\</code>.</label></li>
+  <li><label><input type="checkbox" id="d05-t12" data-progress> <strong>Passo 12: comparar e decidir.</strong> <code>uv run python -m evals.rodar_evals --comparar &lt;v3&gt;.json &lt;v3-rag&gt;.json</code> (e com o <code>v3-glossario</code>). Preencha a tabela abaixo, olhe <strong>quais perguntas</strong> mudaram (sobretudo <code>ambigua</code> e <code>sem_resposta</code>) e registre no diário a decisão e a confiança (p-valor e Wilson).</label></li>
+</ul>
+
+<h3>Tabela antes/depois (preencha)</h3>
+<table>
+<thead><tr><th>Variante</th><th>Acertos / n (dev)</th><th>Acurácia</th><th>IC 95%</th><th>Acerto em <code>ambigua</code></th><th>Acerto em <code>sem_resposta</code></th><th>Custo / pergunta</th><th>p50 / p95 (s)</th><th>Chamadas por pergunta</th></tr></thead>
+<tbody>
+<tr><td>v3 (sem glossário)</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>v3-rag</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>v3-glossario (inteiro no prompt)</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+</tbody>
+</table>
+<aside class="callout aviso"><strong class="callout-titulo">⚠️ Cuidado com o A/B</strong>
+<p>Três coisas sujam esta comparação. (1) Mudar mais de uma variável: a versão <code>v3-rag</code> muda o prompt <em>e</em> a lista de ferramentas; por isso o <code>nomes_para_prompt</code>. (2) Comparar rodadas de dias diferentes com gabaritos relativos (<code>q07</code>, <code>q08</code>). (3) Ler diferença de uma ou duas perguntas como efeito: com 30 perguntas, olhe o p-valor da comparação pareada e a coerência causal (a regra do glossário explica as perguntas que mudaram?).</p></aside>
+
+<h3>Extra opcional: pgvector com Docker</h3>
+<p>Para sentir um banco vetorial de verdade (confira a tag da imagem no Docker Hub; a senha é só local):</p>
+<figure class="codigo"><pre><code class="language-powershell">docker run --name pgvector -e POSTGRES_PASSWORD=cole_uma_senha_local -p 5432:5432 -d pgvector/pgvector:pg17
+docker exec -it pgvector psql -U postgres</code></pre></figure>
+<figure class="codigo" data-arquivo="psql (postgres)"><pre><code class="language-sql">CREATE EXTENSION IF NOT EXISTS vector;
+CREATE TABLE chunks (id text PRIMARY KEY, fonte text, texto text, embedding vector(384));
+CREATE INDEX ON chunks USING hnsw (embedding vector_cosine_ops);
+-- os 3 mais próximos: o operador &lt;=&gt; é a DISTÂNCIA de cosseno (menor = mais parecido)
+-- SELECT id, 1 - (embedding &lt;=&gt; '[...]') AS cosseno FROM chunks ORDER BY embedding &lt;=&gt; '[...]' LIMIT 3;</code></pre></figure>
+<p>Tarefa: grave os 12 chunks com <code>psycopg</code> (<code>uv add "psycopg[binary]"</code>), consulte e confirme que o topo é o mesmo da busca numpy. Depois <code>docker rm -f pgvector</code>.</p>
+</section>
+
+<!-- ============ EXERCÍCIOS ============ -->
+<section class="secao" id="exercicios">
+<h2>Exercícios</h2>
+
+<h3>Quiz</h3>
+
+<div class="quiz" id="d05-q1">
+  <p class="pergunta">O que um vetor de embedding de um texto representa?</p>
+  <button class="opcao" type="button">Um hash do texto: textos iguais geram o mesmo número, textos diferentes geram números sem relação.</button>
+  <button class="opcao" type="button" data-correta>Uma posição num espaço aprendido, em que textos de sentido parecido ficam próximos, mesmo sem palavras em comum.</button>
+  <button class="opcao" type="button">A tradução do texto para uma linguagem de máquina, que pode ser revertida ao texto original.</button>
+  <div class="explicacao">O embedding é uma representação aprendida de significado, não um hash (que não preserva proximidade) nem uma tradução reversível (não dá para reconstruir o texto com precisão a partir do vetor). Por isso "quanto cada compra rende" fica perto de "ticket médio".</div>
+</div>
+
+<div class="quiz" id="d05-q2">
+  <p class="pergunta">Por que normalizar (L2) os vetores antes de indexá-los?</p>
+  <button class="opcao" type="button">Para comprimir o índice e economizar memória.</button>
+  <button class="opcao" type="button">Para o modelo entender melhor o texto.</button>
+  <button class="opcao" type="button" data-correta>Porque o produto escalar passa a ser o cosseno, e a busca vira uma multiplicação de matriz por vetor, com a mesma ordenação da distância L2.</button>
+  <div class="explicacao">Com norma 1, a · b é o cosseno e ‖a − b‖² = 2 − 2·(a · b), então as três medidas ordenam igual. Normalizar não comprime nada e não muda o que o modelo "entendeu". No fastembed este modelo não vem normalizado, então o passo é obrigatório.</div>
+</div>
+
+<div class="quiz" id="d05-q3">
+  <p class="pergunta">Um chunk tem 400 tokens e o modelo de embedding aceita 128. O que acontece?</p>
+  <button class="opcao" type="button" data-correta>O modelo corta em 128 tokens sem avisar: o que vem depois não influencia o vetor.</button>
+  <button class="opcao" type="button">Levanta uma exceção avisando que o texto é longo demais.</button>
+  <button class="opcao" type="button">Divide o texto em pedaços e devolve a média dos vetores.</button>
+  <div class="explicacao">Com este modelo no fastembed, o truncamento é silencioso (medimos cosseno 1,0 entre textos que só diferem depois do limite). Daí duas regras: chunks curtos e o conteúdo mais importante no começo do texto que vira embedding.</div>
+</div>
+
+<div class="quiz" id="d05-q4">
+  <p class="pergunta">O glossário tem 12 termos (cerca de 2.000 tokens) e o tráfego é constante, com perguntas a cada poucos segundos. Qual a decisão de arquitetura mais defensável como ponto de partida?</p>
+  <button class="opcao" type="button">RAG, porque colocar documentos no prompt nunca escala.</button>
+  <button class="opcao" type="button" data-correta>Glossário inteiro no system prompt com prompt caching, e medir contra o RAG antes de adotar a complexidade deste.</button>
+  <button class="opcao" type="button">Fine-tuning, porque o glossário é conhecimento do negócio.</button>
+  <div class="explicacao">Uma base que cabe com folga no contexto, estável e com tráfego frequente (o cache fica quente) é o caso em que o contexto longo costuma ganhar: mais simples, sem falha de recuperação e mais barato com cache. Fine-tuning é para comportamento, não para fatos que mudam. O RAG vira necessário quando a base cresce, muda muito ou tem permissões por documento. E em qualquer caso: medir.</div>
+</div>
+
+<div class="quiz" id="d05-q5">
+  <p class="pergunta">Você editou uma definição no glossário, mas o assistente continua respondendo com a regra antiga. Qual a causa mais provável e a correção?</p>
+  <button class="opcao" type="button">O modelo de linguagem memorizou a regra antiga; é preciso limpar o histórico da conversa.</button>
+  <button class="opcao" type="button">O fastembed tem cache de respostas; apague a pasta do modelo.</button>
+  <button class="opcao" type="button" data-correta>O índice salvo é um artefato derivado e está velho; reconstrua (nosso <code>obter_indice</code> detecta pelo hash das fontes, e <code>--reconstruir</code> força).</button>
+  <div class="explicacao">O texto do chunk e o vetor estão em <code>data/indice_docs.*</code>, gerados a partir do glossário. Se o arquivo mudou e o índice não foi reconstruído, a busca devolve a versão antiga. Guardar o hash das fontes no índice torna isso automático. O modelo não guarda estado entre chamadas, e o fastembed só guarda o modelo, não respostas.</div>
+</div>
+
+<div class="quiz" id="d05-q6">
+  <p class="pergunta">A pergunta é "qual foi o NPS em 2024?", que não existe no glossário. <code>buscar_definicoes</code> devolve três termos mesmo assim. Qual o risco?</p>
+  <button class="opcao" type="button" data-correta>O modelo pode tratar um trecho irrelevante como se fosse a resposta: uma busca sempre devolve k resultados, relevantes ou não. É preciso limiar de similaridade, ou instrução para checar a relevância, e avaliar o caso (Dia 6).</button>
+  <button class="opcao" type="button">Nenhum: se a similaridade é baixa, a função devolve lista vazia sozinha.</button>
+  <button class="opcao" type="button">O risco é só de custo, pelos tokens dos três trechos.</button>
+  <div class="explicacao">A busca por vizinhos mais próximos devolve sempre os k mais próximos, por piores que sejam. Nossa função não aplica limiar. O custo em tokens é o menor dos problemas: o perigoso é uma resposta que parece fundamentada num trecho que não tem nada a ver. A pergunta <code>q10</code> do Dia 4 testa exatamente isso.</div>
+</div>
+
+<h3>Exercícios práticos</h3>
+
+<article class="exercicio" id="d05-ex1">
+  <header><span class="nivel basico">Básico</span><h4>Três medidas, três rankings</h4><span class="tempo">20 min</span></header>
+  <p>Dados os documentos d1 = (2, 0), d2 = (1, 1), d3 = (0, 3) e a consulta q = (1, 0,2), ordene os documentos por (a) produto escalar, (b) cosseno e (c) distância L2, sem normalizar. Depois normalize tudo e repita (a) e (c). Descreva em uma frase por que d2 passa à frente de d1 em uma das medidas.</p>
+  <ul class="criterios"><li>Imprime os três rankings brutos e os dois normalizados.</li><li>Mostra que, normalizados, produto escalar e L2 dão a mesma ordem.</li><li>Explica a discordância pelo comprimento dos vetores.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Use <code>normalizar</code> de <code>rag/embeddings.py</code>. Para a distância, <code>np.linalg.norm(documentos - consulta, axis=1)</code>; menor é melhor, então ordene sem o sinal de menos.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<figure class="codigo" data-arquivo="scripts/ex1_similaridade.py"><pre><code class="language-python">import numpy as np
+
+from assistente.rag.embeddings import normalizar
+
+documentos = np.array([[2.0, 0.0], [1.0, 1.0], [0.0, 3.0]])  # d1, d2, d3
+consulta = np.array([1.0, 0.2])
+
+
+def ranking(pontuacao: np.ndarray, maior_e_melhor: bool = True) -&gt; list[str]:
+    ordem = np.argsort(-pontuacao if maior_e_melhor else pontuacao)
+    return [f"d{i + 1}" for i in ordem]
+
+
+bruto = documentos @ consulta
+cosseno = bruto / (np.linalg.norm(documentos, axis=1) * np.linalg.norm(consulta))
+l2_bruta = np.linalg.norm(documentos - consulta, axis=1)
+print("produto escalar bruto :", ranking(bruto), np.round(bruto, 2))
+print("cosseno               :", ranking(cosseno), np.round(cosseno, 3))
+print("distância L2 bruta    :", ranking(l2_bruta, maior_e_melhor=False), np.round(l2_bruta, 2))
+
+dn, qn = normalizar(documentos), normalizar(consulta)
+print("normalizado: produto  :", ranking(dn @ qn), np.round(dn @ qn, 3))
+print("normalizado: L2       :", ranking(np.linalg.norm(dn - qn, axis=1), maior_e_melhor=False))
+</code></pre></figure>
+    <figure class="codigo"><pre><code class="language-text">produto escalar bruto : ['d1', 'd2', 'd3'] [2.  1.2 0.6]
+cosseno               : ['d1', 'd2', 'd3'] [0.981 0.832 0.196]
+distância L2 bruta    : ['d2', 'd1', 'd3'] [1.02 0.8  2.97]
+normalizado: produto  : ['d1', 'd2', 'd3'] [0.981 0.832 0.196]
+normalizado: L2       : ['d1', 'd2', 'd3']</code></pre></figure>
+    <p>A distância L2 bruta coloca d2 (0,8) à frente de d1 (1,02), mas d1 aponta quase na mesma direção da consulta (cosseno 0,98) e é só <em>mais comprido</em>: a L2 bruta pune o comprimento, que não tem nada a ver com o assunto do texto. Depois de normalizar, d1 e d2 ficam com comprimento 1, a L2 passa a medir só o ângulo, e as três medidas concordam. Rode com <code>uv run python -m scripts.ex1_similaridade</code>.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d05-ex1-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d05-ex2">
+  <header><span class="nivel intermediario">Intermediário</span><h4>O que entra no embedding? Meça variantes</h4><span class="tempo">40 min</span></header>
+  <p>O <code>texto_busca</code> do chunk é uma decisão de projeto. Compare, com as 14 consultas do <code>testar_busca.py</code>, ao menos estas variantes do texto que vira embedding: (1) o Markdown bruto (<code>c.texto</code>), (2) o texto limpo (<code>c.texto_busca</code>), (3) título + definição + sinônimos. Acrescente uma quarta de sua escolha. Reporte hit@1, hit@3 e MRR e escreva se as diferenças são <strong>evidência ou ruído</strong>, usando o que viu no Dia 4.</p>
+  <ul class="criterios"><li>Script que imprime hit@1, hit@3 e MRR por variante.</li><li>Ao menos 4 variantes comparadas.</li><li>Conclusão que menciona o tamanho do conjunto e o intervalo de confiança.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Reaproveite <code>CONSULTAS</code> de <code>testar_busca.py</code>: <code>from scripts.testar_busca import CONSULTAS</code>. Para cada variante, embuta o texto de todos os chunks, embuta as consultas e ordene com <code>np.argsort(-(vetores @ consulta))</code>.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<figure class="codigo" data-arquivo="scripts/variantes_busca.py"><pre><code class="language-python">"""Compara o que entra no embedding: hit@1, hit@3 e MRR nas 14 consultas."""
+import re
+
+import numpy as np
+
+from assistente.rag.buscar import fontes_padrao
+from assistente.rag.chunking import carregar_chunks
+from assistente.rag.embeddings import embutir
+from scripts.testar_busca import CONSULTAS
+
+
+def campo(chunk, nome: str) -&gt; str:
+    m = re.search(rf"\*\*{nome}:\*\*\s*(.*)", chunk.texto)
+    return m.group(1).strip() if m else ""
+
+
+VARIANTES = {
+    "Markdown bruto": lambda c: c.texto,
+    "texto limpo (o padrão)": lambda c: c.texto_busca,
+    "título + definição + sinônimos": lambda c: f"{c.titulo}. {campo(c, 'Definição')} Sinônimos: {campo(c, 'Sinônimos')}",
+    "título + só sinônimos": lambda c: f"{c.titulo}. Também chamado de: {campo(c, 'Sinônimos')}",
+}
+
+if __name__ == "__main__":
+    chunks = carregar_chunks(fontes_padrao()["glossario"], "glossario")
+    consultas = embutir([q for q, _ in CONSULTAS])
+    for nome, montar in VARIANTES.items():
+        vetores = embutir([montar(c) for c in chunks])
+        posicoes = []
+        for (_, esperado), q in zip(CONSULTAS, consultas):
+            ids = [chunks[i].id for i in np.argsort(-(vetores @ q), kind="stable")]
+            posicoes.append(ids.index(f"glossario#{esperado}") + 1)
+        n = len(posicoes)
+        print(f"{nome:32} hit@1 {sum(p == 1 for p in posicoes)}/{n}  hit@3 {sum(p &lt;= 3 for p in posicoes)}/{n}  "
+              f"MRR {sum(1 / p for p in posicoes) / n:.2f}")
+</code></pre></figure>
+    <p>Rode com <code>uv run python -m scripts.variantes_busca</code>. O que eu medi (o seu deve ser igual ou muito próximo):</p>
+    <table>
+    <thead><tr><th>Variante</th><th>hit@1</th><th>hit@3</th><th>MRR</th></tr></thead>
+    <tbody>
+    <tr><td>Markdown bruto</td><td>10/14</td><td>12/14</td><td>0,80</td></tr>
+    <tr><td>Texto limpo (o padrão do dia)</td><td>11/14</td><td>14/14</td><td>0,88</td></tr>
+    <tr><td>Título + definição + sinônimos</td><td>11/14</td><td>14/14</td><td>0,88</td></tr>
+    <tr><td>Título + só sinônimos</td><td>12/14</td><td>14/14</td><td>0,92</td></tr>
+    </tbody>
+    </table>
+    <p><strong>Como ler:</strong> "só sinônimos" parece a melhor (12/14), mas 10/14 tem IC 95% de 45% a 88% e 12/14 de 60% a 96%: se sobrepõem quase por inteiro, e a diferença é de 1 a 2 consultas de 14. Num teste extra, tirar as crases do texto limpo derrubou o hit@1 para 9/14, o que seria "evidência" de que crases ajudam, se você ignorasse o tamanho da amostra. E as 14 consultas foram escritas por mim depois de ler o glossário: qualquer variante ajustada a elas é otimista. Conclusão honesta: limpar o Markdown e pôr o essencial no começo não prejudica e provavelmente ajuda; não há evidência para escolher entre as variantes limpas. Decidir de verdade exige um conjunto maior e independente (Dia 6).</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d05-ex2-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d05-ex3">
+  <header><span class="nivel intermediario">Intermediário</span><h4>Teste do índice desatualizado</h4><span class="tempo">30 min</span></header>
+  <p>Escreva um teste pytest que prove que <code>obter_indice()</code> (1) constrói e salva o índice na primeira vez, (2) carrega do disco, <strong>sem reconstruir</strong>, quando o arquivo não mudou, e (3) reconstrói quando o glossário muda. Tudo offline, com o embedder falso e arquivos em <code>tmp_path</code>.</p>
+  <ul class="criterios"><li>Usa <code>monkeypatch</code> para trocar <code>fontes_padrao</code>, <code>CAMINHO_INDICE</code> e <code>_INDICE</code>.</li><li>Conta quantas vezes <code>construir_indice</code> foi chamada.</li><li>Não baixa modelo nem escreve fora de <code>tmp_path</code>.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Embrulhe <code>construir_indice</code> numa função que incrementa um contador e chama a original com <code>embedder=embedder</code> (a fixture do <code>conftest.py</code>). Para simular "outro processo", zere <code>modulo_buscar._INDICE</code> com <code>monkeypatch.setattr</code>.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<figure class="codigo" data-arquivo="tests/test_indice_velho.py"><pre><code class="language-python">"""O índice salvo precisa ser reconstruído quando o glossário muda."""
+from assistente.rag import buscar as modulo_buscar
+
+
+def test_indice_e_reconstruido_quando_o_glossario_muda(monkeypatch, tmp_path, embedder):
+    glossario = tmp_path / "g.md"
+    glossario.write_text("# G\n\n## Alfa\nprimeiro termo\n\n## Beta\nsegundo termo\n", encoding="utf-8")
+    original = modulo_buscar.construir_indice
+    construcoes = []
+
+    def construir_com_embedder_falso(fontes=None, **_):
+        construcoes.append(1)
+        return original(fontes, embedder=embedder)
+
+    monkeypatch.setattr(modulo_buscar, "fontes_padrao", lambda: {"g": glossario})
+    monkeypatch.setattr(modulo_buscar, "CAMINHO_INDICE", tmp_path / "indice")
+    monkeypatch.setattr(modulo_buscar, "construir_indice", construir_com_embedder_falso)
+
+    monkeypatch.setattr(modulo_buscar, "_INDICE", None)
+    assert len(modulo_buscar.obter_indice()) == 2 and len(construcoes) == 1  # 1ª vez: constrói e salva
+
+    monkeypatch.setattr(modulo_buscar, "_INDICE", None)  # simula um novo processo
+    assert len(modulo_buscar.obter_indice()) == 2 and len(construcoes) == 1  # arquivo igual: carrega do disco
+
+    glossario.write_text(glossario.read_text(encoding="utf-8") + "\n## Gama\nterceiro termo\n", encoding="utf-8")
+    monkeypatch.setattr(modulo_buscar, "_INDICE", None)
+    assert len(modulo_buscar.obter_indice()) == 3 and len(construcoes) == 2  # arquivo mudou: reconstrói
+</code></pre></figure>
+    <p>O ponto delicado é que <code>obter_indice</code> guarda o índice numa variável de módulo (<code>_INDICE</code>), o que faz o teste "vazar" estado entre casos se você não a zerar: por isso o <code>monkeypatch.setattr(modulo_buscar, "_INDICE", None)</code> antes de cada etapa, que também simula um novo processo. Usamos <code>monkeypatch</code> (e não atribuição direta) para o pytest restaurar tudo no fim. O teste prova a propriedade que importa em produção: <strong>editar o glossário nunca deixa o assistente respondendo com a versão antiga</strong>.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d05-ex3-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d05-ex4">
+  <header><span class="nivel desafio">Desafio</span><h4>ANN do zero: um índice IVF</h4><span class="tempo">50 min</span></header>
+  <p>Implemente <code>IndiceIVF</code> com numpy: agrupe os vetores com k-means (similaridade de cosseno, 10 iterações), guarde uma lista de índices por cluster e, na busca, examine só os <code>nprobe</code> clusters mais próximos da consulta. Gere 20.000 vetores com estrutura (centros mais ruído) e meça, para <code>nprobe</code> de 1 a 16, o <strong>recall@10</strong> contra a busca exata e a <strong>fração de vetores examinados</strong>. Escreva o que a curva diz sobre o trade-off e uma ressalva sobre dados sintéticos.</p>
+  <ul class="criterios"><li>A busca devolve também quantos vetores examinou.</li><li>Tabela de <code>nprobe</code> × recall × % examinado.</li><li>A ressalva menciona que o resultado depende da estrutura dos dados.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Atribuição de cluster: <code>np.argmax(vetores @ centroides.T, axis=1)</code>. Recalcule cada centroide como a média dos membros e normalize de novo. Recall = interseção entre os 10 achados e os 10 exatos, dividida por 10.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<figure class="codigo" data-arquivo="scripts/ex4_ivf.py"><pre><code class="language-python">import numpy as np
+
+from assistente.rag.embeddings import normalizar
+
+
+class IndiceIVF:
+    """Busca aproximada: agrupa os vetores (k-means) e só examina os clusters mais próximos da consulta."""
+
+    def __init__(self, vetores: np.ndarray, n_clusters: int = 64, iteracoes: int = 10, semente: int = 0) -&gt; None:
+        self.vetores = normalizar(vetores)
+        rng = np.random.default_rng(semente)
+        self.centroides = self.vetores[rng.choice(len(self.vetores), n_clusters, replace=False)].copy()
+        for _ in range(iteracoes):  # k-means com similaridade de cosseno
+            atribuicao = np.argmax(self.vetores @ self.centroides.T, axis=1)
+            for c in range(n_clusters):
+                membros = self.vetores[atribuicao == c]
+                if len(membros):
+                    self.centroides[c] = membros.mean(axis=0)
+            self.centroides = normalizar(self.centroides)
+        atribuicao = np.argmax(self.vetores @ self.centroides.T, axis=1)
+        self.listas = [np.where(atribuicao == c)[0] for c in range(n_clusters)]  # a "lista invertida" de cada cluster
+
+    def buscar(self, consulta: np.ndarray, k: int = 10, nprobe: int = 4) -&gt; tuple[np.ndarray, int]:
+        """Devolve (índices dos k melhores, quantos vetores foram examinados)."""
+        q = normalizar(consulta)
+        clusters = np.argsort(-(self.centroides @ q))[:nprobe]
+        candidatos = np.concatenate([self.listas[c] for c in clusters])
+        scores = self.vetores[candidatos] @ q
+        return candidatos[np.argsort(-scores)[:k]], len(candidatos)
+
+
+def dados_com_estrutura(n: int = 20_000, dim: int = 64, grupos: int = 50, semente: int = 1) -&gt; np.ndarray:
+    """Vetores sintéticos agrupados em torno de centros, como embeddings de textos de assuntos parecidos."""
+    rng = np.random.default_rng(semente)
+    centros = rng.normal(size=(grupos, dim))
+    return centros[rng.integers(0, grupos, n)] + 0.35 * rng.normal(size=(n, dim))
+
+
+if __name__ == "__main__":
+    vetores = dados_com_estrutura()
+    indice = IndiceIVF(vetores, n_clusters=64)
+    consultas = vetores[np.random.default_rng(7).choice(len(vetores), 200, replace=False)] + 0.1
+    exatos = [set(np.argsort(-(indice.vetores @ normalizar(q)))[:10]) for q in consultas]
+    for nprobe in (1, 2, 4, 8, 16):
+        recalls, examinados = [], []
+        for q, esperado in zip(consultas, exatos):
+            achados, n_examinados = indice.buscar(q, k=10, nprobe=nprobe)
+            recalls.append(len(esperado &amp; set(achados)) / 10)
+            examinados.append(n_examinados / len(vetores))
+        print(f"nprobe={nprobe:&gt;2}  recall@10={np.mean(recalls):.2f}  vetores examinados={np.mean(examinados):.1%}")
+</code></pre></figure>
+    <figure class="codigo"><pre><code class="language-text">nprobe= 1  recall@10=0.91  vetores examinados=2.1%
+nprobe= 2  recall@10=1.00  vetores examinados=3.4%
+nprobe= 4  recall@10=1.00  vetores examinados=6.3%
+nprobe= 8  recall@10=1.00  vetores examinados=12.6%
+nprobe=16  recall@10=1.00  vetores examinados=25.2%</code></pre></figure>
+    <p>Rode com <code>uv run python -m scripts.ex4_ivf</code> (valores deterministas, por causa das sementes). Com <code>nprobe=1</code> examinamos 2% dos vetores e já achamos 91% dos verdadeiros vizinhos; com 2 clusters chegamos a 100% examinando 3%. Esse é o trade-off de qualquer ANN: <em>recall</em> contra trabalho. <strong>Ressalva importante:</strong> os dados têm estrutura de clusters por construção (50 centros). Embeddings reais de texto têm estrutura, mas menos limpa, e vetores aleatórios sem estrutura em alta dimensão se comportam muito pior (os clusters não separam nada). Por isso se mede o recall <em>nos seus dados</em> antes de escolher parâmetros, e por isso HNSW é, em geral, mais robusto que IVF simples.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d05-ex4-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d05-ex5">
+  <header><span class="nivel arquiteto">Pensamento de arquiteto</span><h4>Glossário inteiro no prompt com cache, ou RAG?</h4><span class="tempo">30 min</span></header>
+  <p>Seu glossário tem 12 termos (cerca de 1.800 tokens), o system prompt com schema tem cerca de 3.500 e o tráfego é constante. Decida entre (A) glossário inteiro no system prompt, com prompt caching, e (B) RAG como ferramenta. Responda: (1) qual o custo por pergunta de cada um, com as hipóteses explícitas, e quando o cálculo muda? (2) que outros critérios, além do custo, pesam? (3) como você decide com dados? (4) em que ponto o glossário deixa de caber e você muda de ideia? Rode o <code>comparar_custos.py</code> (abaixo) antes de responder e escreva a sua resposta primeiro.</p>
+  <p>Modelo de custo para apoiar a decisão (as hipóteses de tokens e de chamadas são suas para trocar):</p>
+<figure class="codigo" data-arquivo="scripts/comparar_custos.py"><pre><code class="language-python">"""Modelo simples de custo: glossário inteiro no prompt (com e sem cache) versus RAG por ferramenta.
+
+Os números de entrada são HIPÓTESES para você trocar pelos seus (meça com count_tokens e com usage).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from assistente.config import MODELO_MEDIO, PRECOS
+
+
+@dataclass(frozen=True)
+class Cenario:
+    nome: str
+    tokens_prefixo: int      # parte estável, reenviada a cada chamada do loop (system, schema, glossário)
+    tokens_variaveis: int    # parte que muda: pergunta, resultados de ferramenta, trechos recuperados
+    chamadas: int            # chamadas ao modelo por pergunta (o loop de ferramentas)
+    tokens_saida: int        # tokens de saída por chamada
+    cache: bool = False
+    cache_quente: bool = True  # a chamada anterior com o mesmo prefixo foi há menos de 5 minutos?
+
+
+def custo_por_pergunta(c: Cenario, modelo: str = MODELO_MEDIO) -&gt; float:
+    """Custo em USD de UMA pergunta. Confira os preços em PRECOS (e na página oficial)."""
+    p = PRECOS[modelo]
+    total = 0.0
+    for chamada in range(c.chamadas):
+        if not c.cache:
+            prefixo = c.tokens_prefixo * p["entrada"]
+        elif c.cache_quente or chamada &gt; 0:  # as chamadas seguintes do mesmo loop leem o que a 1ª gravou
+            prefixo = c.tokens_prefixo * p["cache_leitura"]
+        else:  # cache frio: a 1ª chamada ESCREVE no cache, a ~1,25x do preço de entrada
+            prefixo = c.tokens_prefixo * p["entrada"] * 1.25
+        total += prefixo + c.tokens_variaveis * p["entrada"] + c.tokens_saida * p["saida"]
+    return total / 1_000_000
+
+
+BASE, GLOSSARIO, TRECHOS = 3500, 1800, 600  # tokens: system+schema, glossário inteiro, 3 trechos recuperados
+
+CENARIOS = [
+    Cenario("A. glossário inteiro, sem cache", BASE + GLOSSARIO, 300, chamadas=3, tokens_saida=150),
+    Cenario("B. glossário inteiro, cache quente", BASE + GLOSSARIO, 300, chamadas=3, tokens_saida=150, cache=True),
+    Cenario("B2. glossário inteiro, cache frio", BASE + GLOSSARIO, 300, chamadas=3, tokens_saida=150, cache=True, cache_quente=False),
+    Cenario("C. RAG por ferramenta, sem cache", BASE, 300 + TRECHOS, chamadas=4, tokens_saida=150),
+    Cenario("D. RAG por ferramenta, cache quente", BASE, 300 + TRECHOS, chamadas=4, tokens_saida=150, cache=True),
+]
+
+if __name__ == "__main__":
+    print(f"Modelo: {MODELO_MEDIO}")
+    for cenario in CENARIOS:
+        por_pergunta = custo_por_pergunta(cenario)
+        print(f"{cenario.nome:40} US$ {por_pergunta:.5f} por pergunta   US$ {por_pergunta * 1000:7.2f} por 1.000")
+</code></pre></figure>
+  <details class="solucao"><summary>Ver resposta-modelo</summary>
+    <p><strong>(1) Custo.</strong> Rodando o script com o modelo médio (preços da tabela do curso, confira na página oficial) e as hipóteses do arquivo (3 chamadas por pergunta sem RAG, 4 com RAG, 150 tokens de saída por chamada, 600 tokens de trechos recuperados):</p>
+    <table>
+    <thead><tr><th>Cenário</th><th>US$ por pergunta</th><th>US$ por 1.000 perguntas</th></tr></thead>
+    <tbody>
+    <tr><td>A. glossário inteiro, sem cache</td><td>0,0381</td><td>38,10</td></tr>
+    <tr><td>B. glossário inteiro, cache quente</td><td>0,0079</td><td>7,89</td></tr>
+    <tr><td>B2. glossário inteiro, cache frio (tráfego esparso)</td><td>0,0206</td><td>20,61</td></tr>
+    <tr><td>C. RAG por ferramenta, sem cache</td><td>0,0412</td><td>41,20</td></tr>
+    <tr><td>D. RAG por ferramenta, cache quente do prefixo base</td><td>0,0146</td><td>14,60</td></tr>
+    </tbody>
+    </table>
+    <p>Dois fatos contraintuitivos. O RAG sem cache (C) custa <em>mais</em> que o glossário inteiro sem cache (A): economiza 1.800 tokens por chamada, mas acrescenta uma chamada inteira (que reenvia todo o prefixo) e os trechos recuperados. E o glossário inteiro com cache quente (B) é o mais barato de todos, porque 5.300 tokens lidos do cache custam uma fração dos mesmos tokens normais. Mas atenção ao B2: se as perguntas chegam com mais de alguns minutos de intervalo, o cache expira e a escrita (mais cara) aparece em todas.</p>
+    <p><strong>Quando o cálculo muda:</strong> com o glossário em 20.000 tokens, A passa de US$ 0,15 por pergunta, B fica em torno de US$ 0,013 e o RAG D permanece em US$ 0,015: empatam. Com 200.000 tokens, A ultrapassa US$ 1 (acima do orçamento por pergunta do projeto), B é US$ 0,07 e D continua em US$ 0,015. Isto é um modelo com hipóteses, não uma medição: troque pelos tokens reais (<code>count_tokens</code>) e pelo uso real (<code>usage.cache_read_input_tokens</code>).</p>
+    <p><strong>(2) Outros critérios.</strong> Para o contexto longo: simplicidade, <em>nenhuma falha de recuperação</em> (o termo certo sempre está lá), menos peças para operar e depurar. Contra: qualidade pode cair em contextos muito longos (informação "no meio" recebe menos atenção) e todo o glossário vai a toda pergunta, inclusive quando é irrelevante. Para o RAG: escala, atualização incremental, citação de fonte por id, <strong>permissões por documento</strong> (num glossário público isso não importa; em documentos de RH, é decisivo) e menos tokens por chamada. Contra: a recuperação pode falhar em silêncio (na nossa medição, um termo ficou fora do topo em 3 de 14 consultas), uma chamada a mais, índice para manter.</p>
+    <p><strong>(3) Decidir com dados.</strong> Os três braços que você rodou: <code>v3</code>, <code>v3-rag</code>, <code>v3-glossario</code>. Compare acurácia (principalmente em <code>ambigua</code> e <code>sem_resposta</code>, onde o glossário deveria ajudar), custo por pergunta, latência p50/p95 e número de chamadas. Use a comparação pareada, não só a acurácia geral. Se as duas variantes empatam em acurácia, escolha a mais barata e simples, e escreva isso num ADR (Dia 13). Se divergem, olhe as perguntas que mudaram: o erro do RAG foi de recuperação (o trecho certo não veio) ou de geração (veio e foi ignorado)? Isso é o Dia 6.</p>
+    <p><strong>(4) Quando mudar de ideia.</strong> Quando (a) o glossário e o schema juntos passam de algumas dezenas de milhares de tokens e a latência ou a atenção do modelo pioram, (b) há conteúdo com <strong>controle de acesso</strong> por documento, (c) as atualizações são tão frequentes que o cache nunca esquenta, ou (d) o orçamento por pergunta aperta. No nosso projeto, a resposta provável: <strong>glossário inteiro com cache para os 12 termos</strong>, e RAG para o schema completo e documentos maiores, que é o assunto de amanhã. Se a medição contradisser isso, a medição vence.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d05-ex5-ok" data-progress> Concluí este exercício</label>
+</article>
+</section>
+
+<!-- ============ ARMADILHAS ============ -->
+<section class="secao" id="armadilhas">
+<h2>Armadilhas comuns</h2>
+
+<details class="armadilha"><summary>A primeira execução parece travada, ou baixa o modelo de novo toda hora</summary>
+<p><strong>Causa:</strong> o modelo de embedding (cerca de 220 MB) é baixado na primeira chamada de <code>embutir</code>. Por padrão o fastembed guarda o cache na <strong>pasta temporária</strong> do sistema (<code>fastembed_cache</code>), que o Windows ou uma limpeza podem esvaziar, e então o download se repete.</p>
+<p><strong>Correção:</strong> espere o download terminar na primeira vez (há uma barra de progresso) e fixe o cache com <code>FASTEMBED_CACHE_PATH</code> (Passo 1). Um aviso longo sobre "symlinks" do <code>huggingface_hub</code> no Windows é inofensivo (silencie com <code>HF_HUB_DISABLE_SYMLINKS_WARNING=1</code>). No Docker (Dia 12), embuta o modelo na imagem ou monte um volume.</p>
+</details>
+
+<details class="armadilha"><summary>Os scores passam de 1 ou o ranking parece aleatório</summary>
+<p><strong>Causa:</strong> vetores sem normalizar. O produto escalar de vetores longos domina, e o "cosseno" deixa de ser cosseno. Este modelo do fastembed devolve vetores com norma por volta de 2,9.</p>
+<p><strong>Correção:</strong> passe sempre por <code>embutir()</code>, que normaliza, e confira <code>np.linalg.norm(vetor)</code> ≈ 1 ao depurar. O teste <code>test_normalizar_faz_cosseno_virar_produto_escalar...</code> existe para isso.</p>
+</details>
+
+<details class="armadilha"><summary>Editei o glossário e o assistente continua com a definição antiga</summary>
+<p><strong>Causa:</strong> índice desatualizado, ou o processo já carregou o índice antigo em memória (a variável <code>_INDICE</code> vive até o processo morrer, por exemplo num servidor FastAPI que não reiniciou).</p>
+<p><strong>Correção:</strong> o <code>obter_indice</code> compara o hash das fontes na primeira consulta de cada processo; reinicie o processo ou chame <code>obter_indice(recarregar=True)</code> (a CLI tem <code>--reconstruir</code>). Em produção, reconstrua o índice como etapa do deploy.</p>
+</details>
+
+<details class="armadilha"><summary>O agente tem a ferramenta, mas nunca a chama</summary>
+<p><strong>Causa:</strong> a ferramenta não chegou ao modelo (o <code>tools=</code> ainda é a lista fixa do Dia 3), ou o prompt não manda usá-la, ou a descrição não deixa claro <em>quando</em> chamar. O modelo escolhe ferramentas pela descrição e pelo prompt.</p>
+<p><strong>Correção:</strong> imprima os nomes enviados (<code>[t["name"] for t in tools]</code>), confira o Passo 9 e leia os <code>passos</code> do Passo 10. Só depois mexa na descrição da ferramenta. Lembre que não é possível forçar a chamada (os modelos 5.5 não aceitam <code>tool_choice</code> forçado): o caminho é instrução clara e descrição precisa.</p>
+</details>
+
+<details class="armadilha"><summary>A busca devolve o trecho errado com confiança</summary>
+<p><strong>Causa:</strong> consultas curtas, siglas ou vocabulário que o modelo pequeno não relaciona ("faturamento total do ano" ficou atrás de "margem bruta" na nossa medição). E o texto do embedding cheio de Markdown ou de SQL piora o ranking.</p>
+<p><strong>Correção:</strong> meça (<code>testar_busca.py</code>), limpe o texto que vira embedding, ponha definição e sinônimos no começo e, quando precisar de mais, use busca híbrida e reranking (Dia 6). Não confie em uma consulta bem-sucedida: confie em hit@k sobre um conjunto.</p>
+</details>
+
+</section>
+
+<!-- ============ ENTREVISTA ============ -->
+<section class="secao" id="entrevista">
+<h2>Perguntas de entrevista</h2>
+
+<details class="armadilha"><summary>Explique como funciona um RAG e onde ele costuma falhar.</summary>
+<p>Offline: quebro os documentos em chunks, calculo embeddings e guardo num índice com metadados. Online: embuto a pergunta, busco os k chunks mais próximos, entrego ao modelo junto com a pergunta e peço a resposta com citação. Falha em três lugares: recuperação (o chunk certo não vem), geração (vem e é ignorado ou distorcido) e dados (o chunk está errado ou velho). Por isso avalio a recuperação separadamente (recall@k, MRR) da resposta final.</p>
+</details>
+
+<details class="armadilha"><summary>Quando você NÃO usaria RAG?</summary>
+<p>Quando a base cabe com folga no contexto, muda pouco e o tráfego é frequente: um prompt com a base inteira e prompt caching é mais simples, mais barato e elimina falhas de recuperação. Também não uso RAG para ensinar comportamento ou formato (isso é prompt ou fine-tuning), nem quando a consulta precisa de agregações exatas, que são trabalho para SQL, não para busca semântica.</p>
+</details>
+
+<details class="armadilha"><summary>Qual a diferença entre cosseno, produto escalar e distância euclidiana?</summary>
+<p>O cosseno mede só o ângulo entre os vetores; o produto escalar mistura ângulo e comprimento; a distância L2 mede a separação em linha reta e também depende do comprimento. Com vetores normalizados, o produto escalar é o cosseno e a L2 ordena igual a ele (‖a−b‖² = 2 − 2·cos). Por isso se normaliza uma vez e se usa produto escalar, que é rápido em matriz.</p>
+</details>
+
+<details class="armadilha"><summary>Como você escolhe o tamanho do chunk?</summary>
+<p>Pela estrutura do documento primeiro (um termo, uma seção, uma tabela), depois pelo limite de tokens do modelo de embedding (que pode truncar em silêncio) e pelo que o modelo de linguagem precisa ler para responder. Tamanho fixo com sobreposição só como plano B. E não decido no escuro: comparo variantes pela métrica de recuperação em um conjunto de perguntas e olho o intervalo de confiança antes de concluir.</p>
+</details>
+</section>
+
+<!-- ============ ENTREGA ============ -->
+<section class="secao" id="entrega">
+<h2>Entregável e critério de saída</h2>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d05-f1" data-progress> <code>docs/glossario_negocio.md</code> com 12 termos (e ao menos 2 novos seus, com o SQL conferido no BigQuery) e o pacote <code>rag/</code> funcionando.</label></li>
+  <li><label><input type="checkbox" id="d05-f2" data-progress> <code>uv run pytest -q</code> verde, com os testes do RAG, do prompt e do custo.</label></li>
+  <li><label><input type="checkbox" id="d05-f3" data-progress> <code>buscar_definicoes</code> registrada, <code>v3-rag</code> e <code>v3-glossario</code> criadas e o <code>agente_sql.py</code> escolhendo as ferramentas pela versão do prompt.</label></li>
+  <li><label><input type="checkbox" id="d05-f4" data-progress> Três resultados de evals salvos (<code>v3</code>, <code>v3-rag</code>, <code>v3-glossario</code>) e a tabela antes/depois preenchida, com intervalo de Wilson e custo por pergunta.</label></li>
+  <li><label><input type="checkbox" id="d05-f5" data-progress> Decisão registrada no diário: qual das três variantes você manteria e com que nível de confiança.</label></li>
+  <li><label><input type="checkbox" id="d05-f6" data-progress> Seu hit@1, hit@3 e MRR de <code>testar_busca.py</code> anotados (serão a linha de base de amanhã).</label></li>
+</ul>
+<p><strong>Commit sugerido:</strong></p>
+<figure class="codigo"><pre><code class="language-bash">git add -A
+git commit -m "dia 05: glossario de negocio, RAG basico com numpy e evals antes/depois"</code></pre></figure>
+<h3>Diário do dia</h3>
+<textarea class="diario" id="d05-diario" rows="6" placeholder="Qual variante ganhou nos evals e com que confiança? O que a busca errou? Onde o glossário e o gabarito divergiram? O que fica para amanhã?"></textarea>
+</section>
+
+<!-- ============ RECURSOS ============ -->
+<section class="secao" id="recursos">
+<h2>Recursos do dia</h2>
+<ul>
+  <li><a href="https://github.com/qdrant/fastembed" target="_blank" rel="noopener">fastembed (Qdrant): modelos suportados, cache e uso</a></li>
+  <li><a href="https://github.com/pgvector/pgvector" target="_blank" rel="noopener">pgvector: instalação, operadores e índices HNSW/IVFFlat</a></li>
+  <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">Prompt caching: mínimos de tokens, validade e como medir <code>cache_read_input_tokens</code></a></li>
+  <li><a href="https://platform.claude.com/docs/en/build-with-claude/token-counting" target="_blank" rel="noopener">Contagem de tokens (para estimar o tamanho do glossário e do schema)</a></li>
+  <li><a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">Preços da API (confira antes de usar os números do exercício 5)</a></li>
+  <li><a href="https://cloud.google.com/bigquery/docs" target="_blank" rel="noopener">Documentação do BigQuery (pesquise <code>VECTOR_SEARCH</code> e embeddings em SQL)</a></li>
+  <li>Livro <em>AI Engineering</em>, Chip Huyen: o trecho de RAG do capítulo 6 (leia no Dia 6).</li>
+  <li>Pesquise: "Lost in the Middle: How Language Models Use Long Contexts" (Liu et al., 2023), sobre atenção ao meio de contextos longos.</li>
+  <li>Pesquise: "Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs" (Malkov e Yashunin), o artigo do HNSW.</li>
+  <li>Pesquise: Voyage AI embeddings, a opção de parceiro recomendada pela documentação da Anthropic.</li>
+</ul>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

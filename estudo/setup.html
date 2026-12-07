@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Antes de começar · Arquiteto de IA em 14 dias</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="setup" data-titulo="Antes de começar">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Pré-voo · faça antes do Dia 1 · cerca de 1h30</p>
+  <h1>Antes de começar</h1>
+  <p class="dia-tema">Contas, instalações, testes de fumaça e controle de custos. Resolva isto no domingo à noite para que o Dia 1 comece direto no código.</p>
+</header>
+
+<section class="secao" id="visao">
+<h2>Visão geral</h2>
+<p>O Dia 1 já reserva uma hora de setup, mas ela deve ser gasta criando o repositório e o projeto, não esperando instalador. Por isso as coisas que dependem de terceiros (criar conta, aprovar cobrança, baixar Docker) ficam aqui, para você fazer antes.</p>
+<table>
+<thead><tr><th>Bloco</th><th>O que você faz</th><th>Tempo</th></tr></thead>
+<tbody>
+<tr><td>A · Contas</td><td>Console da Anthropic (com limite de gastos), Google Cloud (com alerta de orçamento), GitHub</td><td>30 min</td></tr>
+<tr><td>B · Instalações</td><td>Python 3.12, Git, VS Code, uv, Docker Desktop, Google Cloud CLI</td><td>40 min</td></tr>
+<tr><td>C · Testes de fumaça</td><td>Provar que cada peça funciona antes de depender dela</td><td>10 min</td></tr>
+<tr><td>D · Custos</td><td>Entender de onde vem o gasto e travar um teto</td><td>10 min</td></tr>
+</tbody>
+</table>
+<aside class="callout info"><strong class="callout-titulo">Ambiente assumido</strong>
+<p>Windows 11, PowerShell, Python 3.12 e VS Code, que é o que você já tem. Comandos de terminal neste site são para PowerShell, salvo quando o bloco disser <code>bash</code>.</p></aside>
+</section>
+
+<section class="secao" id="contas">
+<h2>A · Contas</h2>
+
+<h3>A1. Console da Anthropic (a API do Claude)</h3>
+<p>O uso da API é cobrado por token, na conta do <strong>Console</strong> da Anthropic. Ele é uma conta separada do app claude.ai: um plano do claude.ai não paga chamadas de API. Alguns planos incluem créditos mensais de API, mas é preciso reivindicá-los no Console; veja as regras atuais em <a href="https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers" target="_blank" rel="noopener">API credits for subscribers</a> e não conte com isso até confirmar.</p>
+<ol>
+  <li>Entre em <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a> e crie ou acesse sua organização.</li>
+  <li>Adicione crédito (um valor pequeno, como US$ 20 a 50, basta para começar).</li>
+  <li><strong>Defina um limite de gastos mensal</strong> nas configurações de limites da organização (procure por <em>spend limit</em>; os nomes de menu mudam). Esta é a sua proteção real contra um loop que gasta sem parar. Alertas por e-mail avisam, o limite corta.</li>
+  <li>Crie uma chave de API em <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Settings → API keys</a>, com um nome como <code>estudo-ia-14dias</code>. Copie na hora: ela só aparece uma vez.</li>
+</ol>
+<aside class="callout aviso"><strong class="callout-titulo">Dois jeitos de autenticar</strong>
+<p><strong>Chave em <code>.env</code> (o caminho prático no Windows):</strong> o projeto lê <code>ANTHROPIC_API_KEY</code> do arquivo <code>.env</code> com <code>python-dotenv</code>. É o que o material usa.</p>
+<p><strong>Login pelo navegador (<code>ant auth login</code>):</strong> a CLI <code>ant</code> da Anthropic permite entrar sem criar chave, e o SDK reconhece o login automaticamente. Ela tem instalador para macOS e Linux/WSL; no Windows nativo é preciso WSL ou <code>go install</code>. Se você já usa WSL, vale a pena. Se não, use a chave.</p></aside>
+<aside class="callout perigo"><strong class="callout-titulo">A chave é uma senha</strong>
+<p>Nunca cole a chave em código, em mensagens ou em commits. Ela vive só no <code>.env</code>, que entra no <code>.gitignore</code> logo no Dia 1. Se vazar, revogue na hora no Console e crie outra.</p></aside>
+
+<h3>A2. Google Cloud (BigQuery, e Cloud Run no Dia 12)</h3>
+<ol>
+  <li>Em <a href="https://console.cloud.google.com" target="_blank" rel="noopener">console.cloud.google.com</a>, crie um projeto novo, por exemplo <code>assistente-ia-estudo</code>. Anote o <strong>ID do projeto</strong> (diferente do nome): você vai usá-lo em <code>GCP_PROJECT</code>.</li>
+  <li><strong>Faturamento:</strong> consultar dados públicos do BigQuery funciona no modo <a href="https://cloud.google.com/bigquery/docs/sandbox" target="_blank" rel="noopener">sandbox</a> (sem cartão), com limites. O deploy no Cloud Run do Dia 12 exige uma conta de faturamento vinculada. Se preferir, vincule agora e proteja-se com os passos abaixo.</li>
+  <li><strong>Alerta de orçamento:</strong> em Faturamento → Orçamentos e alertas, crie um orçamento (por exemplo US$ 10) com alertas em 50%, 90% e 100%. Veja <a href="https://cloud.google.com/billing/docs/how-to/budgets" target="_blank" rel="noopener">como criar orçamentos</a>.</li>
+  <li><strong>Teto rígido no BigQuery:</strong> orçamento só <em>avisa</em>; não para o gasto. Para um limite de verdade, configure uma <a href="https://cloud.google.com/bigquery/docs/custom-quotas" target="_blank" rel="noopener">cota personalizada</a> de uso de consultas por dia (por exemplo, poucos GB). Além disso, o projeto vai travar cada consulta com <code>maximum_bytes_billed</code>.</li>
+</ol>
+
+<h3>A3. GitHub</h3>
+<p>Crie (ou use) uma conta no GitHub. O Dia 11 usa GitHub Actions para rodar avaliações a cada pull request. Escolha agora se o repositório <code>assistente-analitico-ia</code> será privado ou público: <strong>privado</strong> é o padrão seguro enquanto você aprende.</p>
+
+<ul class="checklist">
+  <li><label><input type="checkbox" id="s-t1" data-progress> Conta no Console da Anthropic criada, crédito adicionado e <strong>limite de gastos definido</strong>.</label></li>
+  <li><label><input type="checkbox" id="s-t2" data-progress> Chave de API criada e guardada em local seguro (ainda não no projeto).</label></li>
+  <li><label><input type="checkbox" id="s-t3" data-progress> Projeto no Google Cloud criado e <strong>ID do projeto</strong> anotado.</label></li>
+  <li><label><input type="checkbox" id="s-t4" data-progress> Alerta de orçamento do Google Cloud criado (e, se possível, a cota diária de consultas do BigQuery).</label></li>
+  <li><label><input type="checkbox" id="s-t5" data-progress> Conta no GitHub pronta.</label></li>
+</ul>
+</section>
+
+<section class="secao" id="instalacoes">
+<h2>B · Instalações</h2>
+<p>Instale na ordem. Depois de cada uma, <strong>abra um terminal novo</strong> (o PATH só é atualizado em terminais abertos depois da instalação) e rode o comando de verificação.</p>
+
+<table>
+<thead><tr><th>Ferramenta</th><th>Para quê</th><th>Verificar</th></tr></thead>
+<tbody>
+<tr><td>Python 3.12+ (<a href="https://www.python.org/downloads/" target="_blank" rel="noopener">python.org</a>)</td><td>Linguagem do projeto</td><td><code>python --version</code></td></tr>
+<tr><td>Git (<a href="https://git-scm.com/downloads" target="_blank" rel="noopener">git-scm.com</a>)</td><td>Versionamento e CI</td><td><code>git --version</code></td></tr>
+<tr><td>VS Code (<a href="https://code.visualstudio.com" target="_blank" rel="noopener">code.visualstudio.com</a>)</td><td>Editor. Extensões úteis: Python, Pylance, Ruff</td><td><code>code --version</code></td></tr>
+<tr><td>uv (<a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">docs.astral.sh/uv</a>)</td><td>Gerencia projeto, dependências e ambiente virtual</td><td><code>uv --version</code></td></tr>
+<tr><td>Docker Desktop (<a href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noopener">docker.com</a>)</td><td>Contêineres (Dias 2 e 12)</td><td><code>docker run hello-world</code></td></tr>
+<tr><td>Google Cloud CLI (<a href="https://cloud.google.com/sdk/docs/install" target="_blank" rel="noopener">instalação</a>)</td><td><code>gcloud</code> e <code>bq</code></td><td><code>gcloud --version</code></td></tr>
+<tr><td>Node.js (<a href="https://nodejs.org" target="_blank" rel="noopener">nodejs.org</a>), opcional</td><td><code>npx</code> para o MCP Inspector (Dia 9)</td><td><code>node --version</code></td></tr>
+</tbody>
+</table>
+
+<h3>Instalar o uv</h3>
+<p>O jeito mais simples, já que você tem Python:</p>
+<figure class="codigo"><pre><code class="language-powershell">pip install uv
+uv --version</code></pre></figure>
+<p>Alternativa, com o instalador oficial (confira o endereço na <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">documentação do uv</a> antes de executar qualquer script baixado da internet):</p>
+<figure class="codigo"><pre><code class="language-powershell">powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"</code></pre></figure>
+
+<h3>Configurar o Git (uma vez)</h3>
+<figure class="codigo"><pre><code class="language-powershell">git config --global user.name "Seu Nome"
+git config --global user.email "seu-email@exemplo.com"
+git config --global init.defaultBranch main
+git config --global core.autocrlf true</code></pre></figure>
+
+<h3>Autenticar no Google Cloud</h3>
+<p>Dois logins diferentes: o primeiro é para o próprio <code>gcloud</code>; o segundo cria as "credenciais padrão de aplicação" (ADC), que é o que o código Python usa.</p>
+<figure class="codigo"><pre><code class="language-powershell">gcloud auth login
+gcloud config set project SEU_ID_DE_PROJETO
+gcloud auth application-default login</code></pre></figure>
+
+<aside class="callout dica"><strong class="callout-titulo">Docker no Windows</strong>
+<p>O Docker Desktop usa o WSL2. Se o instalador pedir, habilite o WSL2 e reinicie o computador. Se <code>docker run hello-world</code> disser que o daemon não está rodando, abra o Docker Desktop e espere o ícone ficar verde.</p></aside>
+
+<ul class="checklist">
+  <li><label><input type="checkbox" id="s-t6" data-progress> <code>python --version</code> mostra 3.12 ou superior.</label></li>
+  <li><label><input type="checkbox" id="s-t7" data-progress> <code>git --version</code> funciona e nome/e-mail do Git estão configurados.</label></li>
+  <li><label><input type="checkbox" id="s-t8" data-progress> <code>uv --version</code> funciona.</label></li>
+  <li><label><input type="checkbox" id="s-t9" data-progress> <code>docker run hello-world</code> imprime a mensagem de sucesso.</label></li>
+  <li><label><input type="checkbox" id="s-t10" data-progress> <code>gcloud --version</code> funciona e os dois logins (<code>auth login</code> e <code>application-default login</code>) foram feitos.</label></li>
+</ul>
+</section>
+
+<section class="secao" id="fumaca">
+<h2>C · Testes de fumaça</h2>
+<p>Um teste de fumaça é o menor teste possível que prova que uma peça está viva. Faça agora; descobrir no meio do Dia 3 que o login do Google Cloud estava errado custa uma hora.</p>
+
+<h3>1. O BigQuery responde e o dataset público está acessível</h3>
+<p>Este comando é um <strong>dry-run</strong>: valida a consulta e diz quantos bytes ela leria, sem executá-la e sem custo. Repare nas aspas simples: em PowerShell, o acento grave (<code>`</code>) dentro de aspas duplas é caractere de escape.</p>
+<figure class="codigo"><pre><code class="language-powershell">bq query --use_legacy_sql=false --dry_run 'SELECT COUNT(*) FROM `bigquery-public-data.thelook_ecommerce.orders`'</code></pre></figure>
+<p><strong>Esperado:</strong> uma mensagem como <em>Query successfully validated. Assuming the tables are not modified, running this query will process N bytes of data.</em> Se der erro de permissão ou de projeto, rode <code>gcloud config get-value project</code> e confira o ID.</p>
+
+<h3>2. O Python está no ambiente certo</h3>
+<figure class="codigo"><pre><code class="language-powershell">python -c "import sys; print(sys.version)"
+uv python list --only-installed</code></pre></figure>
+
+<h3>3. A chave da API</h3>
+<p>O teste da chave acontece no Dia 1, na primeira chamada ao modelo (é a primeira coisa que você faz depois de criar o projeto). Se quiser adiantar, deixe a chave pronta para colar no <code>.env</code>.</p>
+
+<ul class="checklist">
+  <li><label><input type="checkbox" id="s-t11" data-progress> O dry-run do BigQuery validou a consulta e mostrou os bytes.</label></li>
+  <li><label><input type="checkbox" id="s-t12" data-progress> <code>python -c "import sys; print(sys.version)"</code> mostra a versão esperada.</label></li>
+</ul>
+</section>
+
+<section class="secao" id="custos">
+<h2>D · Custos: de onde vêm e como travar</h2>
+
+<table>
+<thead><tr><th>Fonte</th><th>Como cobra</th><th>Como controlar</th></tr></thead>
+<tbody>
+<tr><td>API do modelo</td><td>Por token: entrada, saída (o raciocínio conta como saída), cache</td><td>Limite de gastos no Console; modelo pequeno nos evals; <code>--limite</code> e <code>--split dev</code>; cache dos resultados de referência</td></tr>
+<tr><td>BigQuery</td><td>Por bytes lidos, depois da cota gratuita mensal</td><td>Dry-run antes de executar; <code>maximum_bytes_billed</code> em cada consulta; cota diária personalizada</td></tr>
+<tr><td>Cloud Run (Dia 12)</td><td>Por uso, escala a zero</td><td><code>--max-instances</code> baixo; sem instâncias mínimas; alerta de orçamento</td></tr>
+<tr><td>Cloud Build / Artifact Registry (Dia 12)</td><td>Pequeno, por build e armazenamento</td><td>Apague imagens e serviços de teste ao final</td></tr>
+<tr><td>GitHub Actions (Dia 11)</td><td>Minutos de execução (franquia gratuita limitada em repositório privado)</td><td>Rode o conjunto rápido de evals no pull request; o completo, à noite ou à mão</td></tr>
+</tbody>
+</table>
+
+<h3>Preços de referência</h3>
+<p>O projeto guarda os preços em um dicionário em <code>config.py</code>, para calcular <code>custo_usd</code> de cada chamada. Valores em dólares por milhão de tokens, conforme a tabela de novembro de 2026. <strong>Confira sempre na <a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">página de preços</a></strong>, porque eles mudam.</p>
+<table>
+<thead><tr><th>Modelo</th><th>ID</th><th>Entrada</th><th>Saída</th></tr></thead>
+<tbody>
+<tr><td>Grande</td><td><code>claude-opus-5-5</code></td><td>US$ 4,00</td><td>US$ 20,00</td></tr>
+<tr><td>Médio</td><td><code>claude-sonnet-5-5</code></td><td>US$ 2,00</td><td>US$ 10,00</td></tr>
+<tr><td>Pequeno</td><td><code>claude-haiku-5-5</code></td><td>US$ 0,10</td><td>US$ 0,50</td></tr>
+</tbody>
+</table>
+
+<h3>Estimando o custo de uma rodada de avaliação</h3>
+<p>A fórmula é a mesma do Dia 1: <code>custo = tokens_entrada × preço_entrada + tokens_saída × preço_saída</code>. Um exemplo <strong>hipotético</strong> para você calibrar a intuição, supondo que cada pergunta de 30 gaste em média 15 mil tokens de entrada (o histórico cresce a cada volta do loop de ferramentas) e 2 mil de saída:</p>
+<table>
+<thead><tr><th>Modelo</th><th>Por pergunta</th><th>30 perguntas</th></tr></thead>
+<tbody>
+<tr><td>Grande</td><td>15.000 × 4/1M + 2.000 × 20/1M ≈ US$ 0,10</td><td>≈ US$ 3,00</td></tr>
+<tr><td>Médio</td><td>≈ US$ 0,05</td><td>≈ US$ 1,50</td></tr>
+<tr><td>Pequeno</td><td>≈ US$ 0,0025</td><td>≈ US$ 0,08</td></tr>
+</tbody>
+</table>
+<p>Se você rodar dezenas de rodadas ao longo das duas semanas (versões de prompt, RAG antes e depois, roteamento, repetições para medir variância), o total fica na casa de dezenas de dólares com o modelo grande. Os números reais aparecem no <code>custo_usd</code> que o seu código calcula. <strong>Meça e ajuste.</strong></p>
+
+<aside class="callout custo"><strong class="callout-titulo">Hábitos que mantêm a conta baixa</strong>
+<ul>
+  <li>Desenvolva e itere com <code>--split dev</code> e <code>--limite 10</code>. Rode o conjunto completo só para fechar uma versão.</li>
+  <li>Use o modelo pequeno onde a tarefa é simples (extração, classificação, reranking, juiz de resposta).</li>
+  <li>Guarde em disco os resultados das consultas de referência: eles não mudam entre rodadas.</li>
+  <li>Prompt caching no prompt de sistema (schema e glossário) reduz o custo das chamadas repetidas. Verifique com <code>cache_read_input_tokens</code>.</li>
+  <li>Nunca rode um loop de agente sem <code>max_iteracoes</code> e orçamento por pergunta.</li>
+</ul></aside>
+
+<ul class="checklist">
+  <li><label><input type="checkbox" id="s-t13" data-progress> Entendi a diferença entre <em>alerta</em> (avisa) e <em>limite</em> (corta), e configurei pelo menos um limite real.</label></li>
+</ul>
+</section>
+
+<section class="secao" id="windows">
+<h2>E · Dicas para Windows</h2>
+<details class="armadilha"><summary>"A execução de scripts foi desabilitada neste sistema" ao ativar o ambiente virtual</summary>
+<p><strong>Causa:</strong> a política de execução do PowerShell bloqueia <code>Activate.ps1</code>.</p>
+<p><strong>Correção:</strong> não ative o ambiente. Use <code>uv run &lt;comando&gt;</code> para tudo (<code>uv run pytest</code>, <code>uv run python ...</code>): ele usa o ambiente do projeto sem ativação. Se mesmo assim quiser ativar, <code>Set-ExecutionPolicy -Scope CurrentUser RemoteSigned</code>.</p>
+</details>
+<details class="armadilha"><summary><code>python</code> abre a Microsoft Store ou mostra a versão errada</summary>
+<p><strong>Causa:</strong> o atalho de "aplicativos de execução" do Windows está interceptando o comando, ou há duas versões instaladas.</p>
+<p><strong>Correção:</strong> em Configurações → Aplicativos → Configurações avançadas → Aliases de execução de aplicativo, desligue os atalhos do Python. Use <code>py -3.12</code> para escolher a versão, ou deixe o <code>uv</code> gerenciar (<code>uv python install 3.12</code>).</p>
+</details>
+<details class="armadilha"><summary>Caminhos longos, acentos e espaços (esta pasta tem espaços no nome)</summary>
+<p><strong>Causa:</strong> alguns programas quebram com espaços no caminho e o Windows limita caminhos longos.</p>
+<p><strong>Correção:</strong> crie o repositório do projeto em um caminho curto e sem espaços, como <code>C:\dev\assistente-analitico-ia</code>. Este site pode ficar onde está.</p>
+</details>
+<details class="armadilha"><summary>O arquivo <code>.env</code> não é lido</summary>
+<p><strong>Causa:</strong> o editor salvou como <code>.env.txt</code>, em codificação diferente, ou o comando rodou de outra pasta.</p>
+<p><strong>Correção:</strong> ative "extensões de nome de arquivo" no Explorer, salve em UTF-8 e execute sempre pela raiz do projeto (<code>uv run python -m ...</code>).</p>
+</details>
+<details class="armadilha"><summary>Docker muito lento ou travando o computador</summary>
+<p><strong>Causa:</strong> o WSL2 reserva memória demais, ou o antivírus escaneia cada camada.</p>
+<p><strong>Correção:</strong> limite memória e CPU nas configurações do Docker Desktop (4 GB costumam bastar) e feche o que não for usar.</p>
+</details>
+</section>
+
+<section class="secao" id="pronto">
+<h2>Pré-voo concluído</h2>
+<p>Se todos os itens acima estão marcados, você está pronto para o Dia 1. Se algum não funcionou, anote o erro: ele provavelmente é a primeira entrada do seu diário.</p>
+<h3>Diário do pré-voo</h3>
+<textarea class="diario" id="s-diario" rows="5" placeholder="O que deu certo, o que travou, quanto crédito/limite configurei."></textarea>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

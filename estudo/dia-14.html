@@ -1,0 +1,1003 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dia 14 · System design e fechamento</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="dia-14" data-dia="14" data-titulo="System design e fechamento" data-tema="Pensar em voz alta, defender trade-offs e publicar o projeto" data-data="Dom 20/12" data-horas="5h">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Dia 14 · Dom 20/12 · 5h</p>
+  <h1>System design e fechamento: defender, publicar e planejar</h1>
+  <p class="dia-tema">Pensar em voz alta, defender trade-offs e publicar o projeto.</p>
+</header>
+
+<!-- ============ OBJETIVO ============ -->
+<section class="secao" id="objetivo">
+<h2>Objetivo do dia</h2>
+<p>Nos 13 dias anteriores você construiu e documentou um sistema. Hoje você faz três coisas diferentes: aprende a <strong>raciocinar em voz alta sobre um sistema que nunca viu</strong> (o formato das entrevistas de arquitetura), <strong>publica</strong> o que construiu de um jeito que outra pessoa consiga avaliar em poucos minutos (README, vídeo, post) e <strong>fecha o ciclo</strong> com uma retrospectiva honesta e um plano para os próximos meses. A habilidade central do dia é a mesma que sustenta o cargo de arquiteto: transformar um problema vago em requisitos, números, decisões e riscos, e defender cada escolha com a alternativa que você descartou.</p>
+<h3>Ao fim do dia você...</h3>
+<ul class="ao-fim">
+  <li>✅ Conduz um exercício de system design de IA em 45 minutos seguindo o roteiro de sete etapas, falando em voz alta.</li>
+  <li>✅ Resolve dois casos (assistente de RH para 5.000 pessoas e classificação de 1 milhão de tickets por dia), compara com as respostas-modelo e se pontua pela rubrica.</li>
+  <li>✅ Publica o projeto: README final com resultados medidos, vídeo de 3 minutos e rascunho do post.</li>
+  <li>✅ Escreve a retrospectiva e um plano de 30, 60 e 90 dias ligado às fases do plano de 12 meses.</li>
+  <li>✅ Responde em voz alta a perguntas de entrevista e articula o seu posicionamento como Data &amp; AI Architect.</li>
+</ul>
+<p><strong>Pré-requisitos:</strong> Dias 1 a 13. O documento <code>docs/arquitetura/arquitetura.md</code> do Dia 13 e os resultados dos evals, de custo e de segurança são a matéria-prima do README e da retrospectiva.</p>
+<p><strong>Horas:</strong> 5h (2h de system design incluindo a revisão, 2h de portfólio e 1h de retrospectiva, como no plano de origem).</p>
+</section>
+
+<!-- ============ AGENDA ============ -->
+<section class="secao" id="agenda">
+<h2>Agenda do dia</h2>
+<ol class="agenda">
+  <li><span class="hora">30min</span><div><strong>Teoria</strong><p>O roteiro de 45 minutos, estimativas de ordem de grandeza, padrões de arquitetura de IA e a decisão LLM, ML clássico ou regra (seções 1 a 6 da teoria).</p></div></li>
+  <li><span class="hora">1h30</span><div><strong>System design em voz alta</strong><p>Dois exercícios de 45 minutos, cronometrados, <em>sem olhar</em> as respostas-modelo: (a) assistente de RH para 5.000 funcionários; (b) 1 milhão de tickets por dia.</p></div></li>
+  <li><span class="hora">30min</span><div><strong>Comparar e pontuar</strong><p>Leia as respostas-modelo, pontue-se pela rubrica e anote as três maiores lacunas. Faça o exercício do ADR de permissões.</p></div></li>
+  <li><span class="hora">1h30</span><div><strong>Portfólio</strong><p>README final, verificação em clone limpo, vídeo de 3 minutos e rascunho do post. Verifique segredos antes de tornar o repositório público.</p></div></li>
+  <li><span class="hora">45min</span><div><strong>Retrospectiva</strong><p>Cobertura do plano de 12 meses, lacunas, plano de 30, 60 e 90 dias, posicionamento e escolha de certificação (seções 7 a 9 da teoria).</p></div></li>
+  <li><span class="hora">15min</span><div><strong>Fechamento</strong><p>Commit, tag da versão 1.0 e diário.</p></div></li>
+</ol>
+</section>
+
+<!-- ============ TEORIA ============ -->
+<section class="secao" id="teoria">
+<h2>Teoria</h2>
+
+<h3>1. O que um exercício de system design de IA avalia</h3>
+<p>Em um exercício de system design, o entrevistador entrega um problema vago ("projete um assistente para 5.000 funcionários") e observa <strong>como você pensa</strong>. Não existe uma resposta certa nem um diagrama que valha por si. O que se avalia é: se você pergunta antes de desenhar, se transforma o vago em números, se estrutura a solução em camadas, se enxerga o que pode dar errado, se propõe alternativas e escolhe com critério, e se comunica de forma que outra pessoa acompanhe. Em sistemas de IA, soma-se uma camada que não existe em sistemas determinísticos: o componente central é <strong>probabilístico</strong>, então avaliação de qualidade, custo variável por uso, segurança contra manipulação, qualidade dos dados e governança aparecem em toda resposta boa.</p>
+<p>Os erros típicos são previsíveis: começar desenhando caixas nos primeiros minutos, escolher "usar um LLM" sem comparar com alternativas mais simples, falar de tecnologia sem requisitos, dar estimativas sem conta ("deve ficar caro"), esquecer o que acontece quando o provedor cai ou o modelo erra, e tratar segurança como um parágrafo final. Quase todos têm a mesma causa: falta de um roteiro. Com roteiro, a pressão do tempo deixa de ser o problema.</p>
+
+<h3>2. O roteiro de 45 minutos</h3>
+<p>Use sempre a mesma sequência de sete etapas. O tempo é uma sugestão para 45 minutos; o que importa é a ordem e que nenhuma etapa seja pulada.</p>
+<table>
+<thead><tr><th>Min</th><th>Etapa</th><th>O que fazer</th><th>Frase para abrir</th></tr></thead>
+<tbody>
+<tr><td>0 a 5</td><td>1. Requisitos</td><td>Perguntas de esclarecimento, premissas declaradas, funcional e NFR com números, o que fica fora do escopo</td><td>"Antes de desenhar, posso confirmar quem usa, que dados, qual volume e o que acontece quando o sistema erra?"</td></tr>
+<tr><td>5 a 10</td><td>2. Estimativa</td><td>Volume, pico, concorrência, tokens, custo, armazenamento, com contas visíveis</td><td>"Vou fazer contas de ordem de grandeza e declarar as premissas."</td></tr>
+<tr><td>10 a 20</td><td>3. Alto nível</td><td>Fluxo ponta a ponta, componentes e responsabilidades, caminho de dados, um diagrama simples</td><td>"Primeiro o caminho feliz, em poucas caixas."</td></tr>
+<tr><td>20 a 32</td><td>4. Aprofundamento</td><td>Dois componentes de maior risco ou incerteza, com detalhe de design (permissões, avaliação, cache, prompts)</td><td>"Vou me aprofundar onde está o risco: ..."</td></tr>
+<tr><td>32 a 38</td><td>5. Trade-offs</td><td>Alternativas rejeitadas e o gatilho que as reabriria</td><td>"A alternativa que descartei foi X, porque ..., e eu voltaria a ela se ..."</td></tr>
+<tr><td>38 a 42</td><td>6. Falhas, segurança e governança</td><td>Modos de falha com detecção e mitigação, ameaças, privacidade, regulação</td><td>"O que quebra primeiro, e como a gente percebe?"</td></tr>
+<tr><td>42 a 45</td><td>7. Custo e evolução</td><td>Custo por unidade, o que acontece com 10x, fases de evolução, resumo em 3 frases</td><td>"Resumindo: a decisão central é ..., o risco principal é ... e o custo é ..."</td></tr>
+</tbody>
+</table>
+<p>Quatro hábitos fazem diferença. <strong>Pense em voz alta</strong>: o entrevistador não lê a sua mente, e silêncio de três minutos parece travamento. <strong>Declare premissas</strong>: "assumo 30% de usuários ativos por dia; se for 60%, o custo dobra" vale mais do que acertar o número. <strong>Faça pontos de verificação</strong>: ao fim de cada etapa, "faz sentido seguir assim?". E <strong>se travar, volte à estimativa</strong>: números quase sempre destravam uma decisão de design (um corpus que cabe em 100 MB muda a conversa sobre bancos vetoriais).</p>
+
+<h3>3. Requisitos: as perguntas que um arquiteto de IA faz</h3>
+<p>Na etapa 1, as perguntas boas são específicas. Um conjunto que serve para qualquer sistema de IA:</p>
+<ul>
+<li><strong>Usuários e uso:</strong> quem usa, para quê, com que frequência? Quais são as 5 perguntas ou tarefas mais comuns? Em que idiomas? Existe processo manual hoje, e quanto custa?</li>
+<li><strong>Dados:</strong> de onde vêm, em que formato, com que frequência mudam? Há dados pessoais, sensíveis ou sujeitos a permissões diferentes por pessoa?</li>
+<li><strong>Qualidade:</strong> o que é uma resposta boa, e como medimos? Qual o custo de um erro (um aviso errado, uma decisão errada sobre uma pessoa)? Há rótulos ou um conjunto de teste?</li>
+<li><strong>Escala e tempo:</strong> quantos usuários, quantas requisições por dia, que pico? Tolerância de latência (segundos, minutos, horas)? Disponibilidade esperada?</li>
+<li><strong>Risco e conformidade:</strong> onde os dados podem ficar (região)? Há regulação específica (GDPR, setor)? A saída influencia decisões sobre pessoas (emprego, crédito)? Quem responde por um erro?</li>
+<li><strong>Restrições:</strong> orçamento, prazo, time, nuvem e ferramentas obrigatórias, integrações existentes.</li>
+</ul>
+<p>Termine a etapa com um <strong>escopo explícito</strong>: "versão 1 faz A e B; C e D ficam fora, e eu explico por quê". Reduzir o escopo para evitar um risco (por exemplo, não avaliar pessoas) é uma decisão de arquitetura legítima e costuma ser a melhor.</p>
+
+<h3>4. Estimativa de ordem de grandeza</h3>
+<p>Estimar não é acertar, é <strong>descobrir quais restrições dominam</strong>. Use poucas fórmulas, números redondos (dois algarismos significativos) e premissas visíveis:</p>
+<pre class="diagrama">taxa média (eventos/s) = eventos por dia / segundos da janela de uso      (1 dia = 86.400 s)
+taxa de pico           = taxa média x fator de pico                        (fator de 3 a 6, hipótese)
+concorrência           = taxa de pico x latência média (s)                 (lei de Little)
+tokens por dia         = eventos por dia x (entrada + saída por evento)
+custo por evento       = (entrada x p_in + saída x p_out) / 1.000.000      (some TODAS as chamadas)
+vetores em memória     = chunks x dimensões x 4 bytes                      (float32)
+indisponibilidade/mês  = (1 - disponibilidade) x horas de operação</pre>
+<table>
+<thead><tr><th>Ordem de grandeza</th><th>Valor</th></tr></thead>
+<tbody>
+<tr><td>1 milhão de eventos por dia</td><td>cerca de 12 por segundo em média (1.000.000 / 86.400 = 11,6)</td></tr>
+<tr><td>100 mil por dia / 10 mil por dia</td><td>cerca de 1,2 por segundo / 0,12 por segundo</td></tr>
+<tr><td>Vetor de 1.024 dimensões em float32</td><td>4 KB; 1 milhão deles ≈ 4 GB</td></tr>
+<tr><td>1 KB de texto por evento, 1 milhão por dia</td><td>1 GB por dia</td></tr>
+<tr><td>Disponibilidade de 99%, 99,5% e 99,9% em 30 dias</td><td>7,2 h, 3,6 h e 43 min de indisponibilidade</td></tr>
+<tr><td>Tokens por palavra</td><td>regra de bolso: 1 token ≈ ¾ de palavra em inglês, menos em português; meça com <code>count_tokens</code></td></tr>
+<tr><td>Latência de uma chamada ao LLM</td><td>de centenas de milissegundos (primeiro token) a dezenas de segundos (resposta longa com raciocínio); meça no seu caso</td></tr>
+</tbody>
+</table>
+<p>O script <code>scripts/estimar_carga.py</code>, na seção de exemplos, aplica essas fórmulas. Os preços por token vêm de <code>PRECOS</code>, e a regra de sempre vale: <a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">confira os preços vigentes</a> antes de usar um número numa decisão.</p>
+<aside class="callout aviso"><strong class="callout-titulo">Estimar não substitui medir</strong>
+<p>Na entrevista, estime. No projeto real, a primeira estimativa é uma hipótese para ser trocada por <code>usage</code> real dos traces em duas semanas. Diga isso em voz alta: "esta é a hipótese; o piloto me dá o número".</p></aside>
+
+<h3>5. Padrões de arquitetura de IA para ter na ponta da língua</h3>
+<p>Um bom repertório permite escolher padrões em vez de inventar. Os que mais aparecem:</p>
+<table>
+<thead><tr><th>Padrão</th><th>Quando usar</th><th>Cuidado</th></tr></thead>
+<tbody>
+<tr><td>RAG com permissões no retrieval (filtro por metadados)</td><td>Conhecimento que muda, precisa de citação e tem acesso diferente por pessoa</td><td>Permissão tem que ser aplicada <em>antes</em> de o trecho chegar ao modelo; sincronização da ACL</td></tr>
+<tr><td>Workflow de passos fixos</td><td>Caminho conhecido (guardar, rotear, recuperar, gerar, validar)</td><td>Rígido para perguntas realmente abertas</td></tr>
+<tr><td>Agente com orçamento</td><td>Tarefa aberta, número de passos desconhecido</td><td>Variância, custo e superfície de ataque; limite de iterações e de USD</td></tr>
+<tr><td>Cascata de modelos</td><td>Volume alto; parte dos casos é fácil. Classificador barato primeiro, modelo caro só nos incertos</td><td>Calibrar o limiar com dados; "confiança" declarada pelo LLM não é calibrada</td></tr>
+<tr><td>Processamento em lote (Batch)</td><td>Sem urgência (evals, rotulagem, relatórios). Cerca de 50% mais barato</td><td>Assíncrono; confirmar limites e se descontos acumulam</td></tr>
+<tr><td>Gateway de LLM</td><td>Várias aplicações usando LLM: autenticação, cotas, logs, roteamento e cache num ponto só</td><td>Mais um componente crítico para operar</td></tr>
+<tr><td>Humano no circuito</td><td>Ações com efeito (enviar, apagar, aprovar) ou decisões sobre pessoas</td><td>Só conta se o humano puder discordar com informação e tempo</td></tr>
+<tr><td>Guardrails de entrada e saída</td><td>Escopo, PII, injection, citações obrigatórias</td><td>Falsos positivos e latência; não são substituto de menor privilégio</td></tr>
+<tr><td>Cache de prompt e cache semântico</td><td>Prefixos longos e estáveis (prompt); perguntas repetidas (semântico)</td><td>Semântico pode devolver resposta errada para pergunta parecida; medir</td></tr>
+<tr><td>Avaliação contínua</td><td>Sempre: conjunto dourado mais amostragem online</td><td>Sem isso, qualquer mudança é fé</td></tr>
+<tr><td>Degradação graciosa</td><td>Dependência externa pode cair</td><td>Definir o que o usuário vê quando o modelo está fora</td></tr>
+</tbody>
+</table>
+
+<h3>6. LLM, ML clássico, regras ou nada</h3>
+<p>A pergunta que separa o arquiteto de quem só conhece uma ferramenta é: <strong>um LLM é a melhor escolha aqui?</strong> Percorra a sequência:</p>
+<pre class="diagrama">O problema tem uma resposta determinística por regra simples?
+   sim ► regra, SQL ou código. Sem IA.
+   não ▼
+O dado é tabular ou numérico, com histórico e um alvo claro?
+   sim ► ML clássico (comece por uma baseline). Previsão, anomalia, score.
+   não ▼
+A entrada é linguagem natural ou não estruturada e a saída exige compreensão ou geração?
+   sim ► LLM. Teste se um modelo pequeno basta.
+   ▼
+Volume alto, saída em conjunto fechado e dados rotulados disponíveis?
+   sim ► LLM como professor, ML como aluno (cascata): o LLM rotula, o clássico atende.</pre>
+<table>
+<thead><tr><th>Critério</th><th>Regra</th><th>ML clássico</th><th>LLM</th></tr></thead>
+<tbody>
+<tr><td>Custo por decisão</td><td>≈ zero</td><td>Muito baixo (CPU)</td><td>Variável por token; de baixo a alto conforme o modelo</td></tr>
+<tr><td>Latência</td><td>Microssegundos</td><td>Milissegundos</td><td>Segundos</td></tr>
+<tr><td>Determinismo</td><td>Total</td><td>Alto</td><td>Baixo a médio</td></tr>
+<tr><td>Dados necessários</td><td>Nenhum</td><td>Rotulados, centenas por classe</td><td>Poucos ou nenhum (zero ou few-shot)</td></tr>
+<tr><td>Mudança de requisito</td><td>Reescrever regras</td><td>Rotular e retreinar</td><td>Editar o prompt e re-medir</td></tr>
+<tr><td>Explicabilidade</td><td>Total</td><td>Média (importância de variáveis)</td><td>Baixa; explica-se com citações e SQL</td></tr>
+<tr><td>Entrada não estruturada</td><td>Frágil</td><td>Precisa de representação (TF-IDF, embeddings)</td><td>Natural</td></tr>
+</tbody>
+</table>
+<p>O ponto honesto: com modelos pequenos baratos, a diferença em <em>dinheiro</em> entre "LLM em tudo" e "cascata" pode ser pequena. As razões para o clássico ou a cascata muitas vezes são <strong>latência, determinismo, independência do provedor e capacidade de retreinar com seus próprios dados</strong>. Escolha pela medição, não pela moda: um conjunto de teste rotulado por humanos decide.</p>
+
+<h3>7. Trade-offs, modos de falha e degradação graciosa</h3>
+<p>Todo bom design de IA tem uma lista de "o que quebra" e uma resposta para cada item. Use esta tabela como ponto de partida e adapte:</p>
+<table>
+<thead><tr><th>Falha</th><th>Como perceber</th><th>Resposta</th></tr></thead>
+<tbody>
+<tr><td>Provedor de LLM indisponível ou rate limit (429)</td><td>Erros e latência nos traces, alerta</td><td>Timeout curto; fila com backoff; modo degradado (busca sem geração, ou classificador clássico) em vez de inventar</td></tr>
+<tr><td>Alucinação</td><td>Eval de fidelidade, amostragem online</td><td>Citações obrigatórias, recusa ("não encontrei"), guarda de saída</td></tr>
+<tr><td>Prompt injection (direta ou em documento ou ticket)</td><td>Suíte adversarial, anomalias de saída</td><td>Conteúdo como dado delimitado, saída estruturada, menor privilégio, sem ferramentas de escrita</td></tr>
+<tr><td>Vazamento entre usuários</td><td>Teste adversarial de permissões</td><td>Filtro de ACL no retrieval, identidade propagada, falhar fechado</td></tr>
+<tr><td>Deriva (drift) dos dados ou da distribuição</td><td>Distribuição de classes, confiança média, queda no eval online</td><td>Monitorar, re-medir, retreinar ou revisar prompt</td></tr>
+<tr><td>Custo descontrolado</td><td>Custo por dia nos traces, alerta de orçamento</td><td>Limite por usuário, de iterações e de USD; kill switch</td></tr>
+<tr><td>Mensagem duplicada ou venenosa</td><td>Contadores, fila de erros</td><td>Idempotência por identificador, DLQ após N tentativas</td></tr>
+<tr><td>Índice desatualizado</td><td>Comparar fonte e índice</td><td>Reindexação por evento, vigência nos metadados</td></tr>
+</tbody>
+</table>
+<p>Dois princípios organizam as respostas. Em <strong>segurança, falhe fechado</strong>: se a verificação de permissão não puder rodar, negue. Em <strong>experiência, falhe suave</strong>: se o modelo cair, mostre algo útil (um link, uma busca simples) e diga claramente o que aconteceu, nunca uma resposta inventada.</p>
+
+<h3>8. Posicionamento como Data &amp; AI Architect</h3>
+<p>O plano de 12 meses recomenda o posicionamento <strong>Data &amp; AI Architect</strong>: em vez de competir com quem vem de ML puro, você junta arquitetura de dados (o seu ponto forte) com arquitetura de IA, apoiado numa observação sobre o mercado: a maioria dos projetos de IA nas empresas falha por causa dos dados, não do modelo. As suas vantagens concretas são modelagem e semântica de dados, governança, métricas de negócio e experiência com custo em nuvem. O projeto que você publica deve <em>provar</em> isso com evidências, não adjetivos: um número de acurácia medido, um ADR com alternativa rejeitada, um custo por pergunta, um relatório de red teaming.</p>
+<p>Três cuidados. Primeiro, <strong>seja realista com o título</strong>: o próprio plano diz que "arquiteto" costuma ser um cargo sênior que exige sistemas em produção; o que este intensivo e os 12 meses entregam é um AI Engineer com portfólio forte, e é com esse título que você começa as candidaturas (AI Engineer, GenAI Engineer, Applied AI Engineer, Data &amp; AI Engineer). Segundo, <strong>leia o mercado</strong>: junte 10 vagas reais da região onde quer trabalhar, liste as competências e as nuvens que se repetem e compare com o que o seu portfólio demonstra. Terceiro, <strong>na UE, GDPR e AI Act contam</strong> como diferencial concreto; o Dia 13 é a evidência. Uma manchete de perfil neutra, que você adapta com as suas palavras: <em>"Analytics Engineer | IA aplicada a dados: text-to-SQL, RAG, agentes e avaliação"</em>.</p>
+
+<h3>9. Certificações e próximos passos ligados ao plano de 12 meses</h3>
+<p><strong>Certificação.</strong> O plano sugere escolher uma e deixar o GCP aproveitar a sua experiência: Google Cloud <em>Professional Machine Learning Engineer</em> ou <em>Professional Cloud Architect</em>; alternativas: Microsoft <em>Azure AI Engineer Associate</em> e AWS <em>Certified Machine Learning Engineer, Associate</em>. <strong>Confirme nomes, conteúdo, pré-requisitos e preços nos sites oficiais antes de estudar</strong>, porque as certificações de IA mudam com frequência (algumas são renomeadas ou substituídas). Critérios de decisão: qual nuvem aparece mais nas vagas que você coletou, alinhamento com o que você já faz, tempo de preparo, custo do exame e prazo de validade. Uma certificação sinaliza vocabulário e disciplina; <strong>não substitui um projeto</strong>.</p>
+<p><strong>Onde você está em relação ao plano de 12 meses.</strong> Seja honesto na retrospectiva: 14 dias dão visão ampla e prática guiada, não profundidade.</p>
+<table>
+<thead><tr><th>Fase do plano</th><th>Cobertura no intensivo</th><th>O que ainda falta</th></tr></thead>
+<tbody>
+<tr><td>0. Setup e diagnóstico</td><td>Feita (Dia 1)</td><td>Diagnóstico de Python intermediário</td></tr>
+<tr><td>1. Engenharia de software</td><td>Parcial: FastAPI, pytest, Docker, CI básico</td><td>Python de produção (mypy, pre-commit), Postgres e Redis, Linux e shell, code review</td></tr>
+<tr><td>2. Fundamentos de ML</td><td>Contato (Dia 7)</td><td>Validação, boosting, métricas, matemática, projeto com baseline</td></tr>
+<tr><td>3. LLMs na prática</td><td>Boa cobertura (Dias 1 a 4)</td><td>Mais provedores, fine-tuning, avaliação com 50+ perguntas</td></tr>
+<tr><td>4. RAG e dados para IA</td><td>Básico e avançado em corpus pequeno (Dias 5 e 6)</td><td>Ingestão de PDF e HTML, pgvector, corpus real, dashboard de qualidade</td></tr>
+<tr><td>5. Agentes e MCP</td><td>Introdução sólida (Dias 8 e 9)</td><td>Um framework a fundo, memória, aprovação humana, multiagente</td></tr>
+<tr><td>6. LLMOps</td><td>Introdução (Dias 10 a 12)</td><td>Terraform, Kubernetes, MLflow e drift, A/B real, produção real</td></tr>
+<tr><td>7. Arquitetura e governança</td><td>Documento e system design (Dias 13 e 14)</td><td>Experiência em produção, certificação, mais casos de estudo</td></tr>
+</tbody>
+</table>
+<table>
+<thead><tr><th>Horizonte</th><th>Foco</th><th>Entregas sugeridas</th></tr></thead>
+<tbody>
+<tr><td>30 dias</td><td>Fase 1: engenharia de software</td><td>Polir o projeto (pgvector, 50+ perguntas de eval, mypy, pre-commit); um post por resultado medido; ler os capítulos de avaliação do <em>AI Engineering</em></td></tr>
+<tr><td>60 dias</td><td>Fase 2: ML e levar IA para o trabalho</td><td>Crash Course de ML; modelo com baseline servido pela API; uma proposta pequena de caso de uso real, com aprovação e respeitando as políticas de dados</td></tr>
+<tr><td>90 dias</td><td>Fase 4: segundo projeto</td><td>RAG sobre documentação técnica real, com avaliação e dashboard; revisar o plano e as vagas</td></tr>
+</tbody>
+</table>
+<p>O plano de 12 meses marca o mês 5 para atualizar CV e LinkedIn e o mês 9 para as candidaturas. Com o projeto pronto você pode <em>antecipar a atualização do perfil</em>, mantendo o título realista, e usar a conversa com profissionais da área como parte do aprendizado, não como etapa final.</p>
+</section>
+
+<!-- ============ EXEMPLOS ============ -->
+<section class="secao" id="exemplos">
+<h2>Exemplos comentados: ferramentas e modelos para o fechamento</h2>
+
+<h3>1. Calculadora de carga e custo para system design</h3>
+<p>As contas do roteiro (etapa 2) ficam menos sujeitas a erro com um script de 60 linhas. Ele implementa taxa média, pico, lei de Little e custo por evento, usando <code>PRECOS</code> do <code>config.py</code>.</p>
+<figure class="codigo" data-arquivo="scripts/estimar_carga.py"><pre><code class="language-python">"""Estimativa de ordem de grandeza para exercícios de system design.
+
+Uso, a partir da raiz do repositório (todos os números são hipóteses suas):
+    uv run python scripts/estimar_carga.py --eventos-dia 6000 --janela-h 10 --fator-pico 6 \
+        --latencia-s 10 --entrada 4200 --saida 450 --modelo claude-sonnet-5-5 --dias-mes 22
+
+Não chama nenhuma API e não gasta nada. Preços vêm de assistente.config.PRECOS.
+"""
+
+from __future__ import annotations
+
+import argparse
+
+from assistente.config import PRECOS
+
+
+def carga(eventos_dia: float, janela_h: float, fator_pico: float, latencia_s: float) -> dict[str, float]:
+    """Taxa média, taxa de pico e concorrência de pico (lei de Little: L = λ x W)."""
+    media_s = eventos_dia / (janela_h * 3600)
+    pico_s = media_s * fator_pico
+    return {"media_s": media_s, "pico_s": pico_s, "concorrencia": pico_s * latencia_s}
+
+
+def custo_evento(modelo: str, entrada: int, saida: int, cache_leitura: int = 0, extra_usd: float = 0.0) -> float:
+    """USD por evento (uma pergunta, um ticket): LLM principal mais custos extras já calculados."""
+    p = PRECOS[modelo]
+    total = (entrada - cache_leitura) * p["entrada"] + cache_leitura * p["cache_leitura"] + saida * p["saida"]
+    return total / 1_000_000 + extra_usd
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Estimativa de carga e custo")
+    ap.add_argument("--eventos-dia", type=float, required=True)
+    ap.add_argument("--janela-h", type=float, default=24.0, help="horas por dia em que o tráfego se concentra")
+    ap.add_argument("--fator-pico", type=float, default=3.0, help="pico dividido pela média da janela")
+    ap.add_argument("--latencia-s", type=float, default=10.0)
+    ap.add_argument("--entrada", type=int, required=True, help="tokens de entrada por evento")
+    ap.add_argument("--saida", type=int, required=True, help="tokens de saída por evento")
+    ap.add_argument("--cache-leitura", type=int, default=0)
+    ap.add_argument("--modelo", default="claude-sonnet-5-5", choices=sorted(PRECOS))
+    ap.add_argument("--extra-usd-evento", type=float, default=0.0)
+    ap.add_argument("--dias-mes", type=int, default=22)
+    a = ap.parse_args()
+
+    c = carga(a.eventos_dia, a.janela_h, a.fator_pico, a.latencia_s)
+    por_evento = custo_evento(a.modelo, a.entrada, a.saida, a.cache_leitura, a.extra_usd_evento)
+    tokens_dia = a.eventos_dia * a.entrada
+
+    rotulos = [
+        (f"taxa média na janela de {a.janela_h:g} h", f"{c['media_s']:.3f} eventos/s"),
+        (f"taxa de pico (x{a.fator_pico:g})", f"{c['pico_s']:.2f} eventos/s"),
+        ("concorrência no pico (Little)", f"{c['concorrencia']:.1f} requisições simultâneas"),
+        ("tokens de entrada por dia", f"{tokens_dia:,.0f} ({tokens_dia / (a.janela_h * 60):,.0f} por minuto na janela)"),
+        ("custo por evento", f"US$ {por_evento:.6f}"),
+        ("custo por dia", f"US$ {por_evento * a.eventos_dia:,.2f}"),
+        (f"custo por mês ({a.dias_mes} dias)", f"US$ {por_evento * a.eventos_dia * a.dias_mes:,.0f}"),
+    ]
+    for nome, valor in rotulos:
+        print(f"{nome:<32}: {valor}")
+
+
+if __name__ == "__main__":
+    main()
+</code></pre></figure>
+<p><strong>Saída esperada</strong> para o caso do assistente de RH (a resposta-modelo (a) usa exatamente estes números; o custo extra por pergunta de US$ 0,000525 são as chamadas do modelo pequeno para guarda de entrada e reranking):</p>
+<figure class="codigo"><pre><code class="language-bash">uv run python scripts/estimar_carga.py --eventos-dia 6000 --janela-h 10 --fator-pico 6 --latencia-s 10 --entrada 4200 --saida 450 --modelo claude-sonnet-5-5 --extra-usd-evento 0.000525 --dias-mes 22</code></pre></figure>
+<figure class="codigo"><pre><code class="language-text">taxa média na janela de 10 h    : 0.167 eventos/s
+taxa de pico (x6)               : 1.00 eventos/s
+concorrência no pico (Little)   : 10.0 requisições simultâneas
+tokens de entrada por dia       : 25,200,000 (42,000 por minuto na janela)
+custo por evento                : US$ 0.013425
+custo por dia                   : US$ 80.55
+custo por mês (22 dias)         : US$ 1,772</code></pre></figure>
+<aside class="callout custo"><strong class="callout-titulo">Custo</strong>
+<p>O script não chama API e custa zero. O que ele calcula depende dos seus números de entrada e saída e da tabela de preços, que muda: <a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">confira a página de preços</a>. O preço de cache de leitura do modelo pequeno na tabela do projeto é uma estimativa; confirme.</p></aside>
+
+<h3>2. Template do README final</h3>
+<p>O README é a primeira (e às vezes a única) coisa que um recrutador ou um colega lê. Ele deve responder em dois minutos: o que é, que resultado tem, como roda e que decisões foram tomadas. <strong>Resultados com números medidos</strong> valem mais do que listas de tecnologias.</p>
+<figure class="codigo" data-arquivo="README.md"><pre><code class="language-markdown"># Assistente Analítico com IA
+
+> Pergunte aos seus dados em linguagem natural e veja o SQL, o custo e as fontes. Projeto de portfólio construído em 14 dias: text-to-SQL, RAG, agente investigador de KPIs, servidor MCP, segurança, observabilidade, CI e deploy.
+
+[Vídeo de 3 minutos](COLE-O-LINK) · [Documento de arquitetura](docs/arquitetura/arquitetura.md) · [Relatório de segurança](docs/seguranca-red-team.md)
+
+## O que ele faz
+Cole aqui uma pergunta e a resposta REAL (com o SQL e o custo), por exemplo:
+"Qual categoria teve a maior receita no último trimestre?" → resposta, SQL, linhas, custo em US$ e latência.
+
+## Resultados (medidos, não estimados)
+| Métrica | Primeira versão | Versão final | Como medir |
+|---|---|---|---|
+| Acurácia de execução (split `teste`) | __% | __% (IC de Wilson: __ a __) | `uv run python -m evals.rodar_evals` |
+| recall@3 da recuperação | __ | __ | `evals/rodar_recuperacao.py` |
+| Custo mediano por pergunta | US$ __ | US$ __ | `scripts/resumo_custos.py` |
+| Latência p50 / p95 | __ s / __ s | __ s / __ s | traces |
+| Ataques bloqueados (red team) | __/12 | 12/12 | `uv run pytest` |
+
+## Arquitetura
+Diagrama C4 nível 2 aqui. Três decisões que mais importam, cada uma com link para o ADR: provedor e modelos (ADR-0001), RAG em vez de fine-tuning (ADR-0002), workflow como padrão (ADR-0003).
+
+## Como rodar
+```powershell
+git clone URL-DO-REPOSITORIO
+cd assistente-analitico-ia
+uv sync
+Copy-Item .env.example .env   # preencha ANTHROPIC_API_KEY e GCP_PROJECT
+gcloud auth application-default login
+uv run pytest
+uv run uvicorn assistente.api:app --reload
+```
+
+## Estrutura do repositório
+Árvore resumida de `src/assistente/`, `evals/`, `docs/` e `scripts/`, com uma frase por pasta.
+
+## Segurança, privacidade e custos
+Resumo de 5 linhas: SQL só leitura com dry-run, tabelas e colunas permitidas, PII mascarada, limite de bytes e de orçamento por pergunta, retenção de logs.
+
+## Limitações conhecidas
+Seja específico: o que o sistema ainda erra (por tipo de pergunta), o que não foi testado, o que mudaria para dados reais.
+
+## O que aprendi e próximos passos
+Três aprendizados com números e os próximos três passos.
+
+## Dados e licença
+Dataset público `bigquery-public-data.thelook_ecommerce` (fictício). Licença do código: escolha uma.
+</code></pre></figure>
+<p>Antes de publicar, <strong>clone o repositório numa pasta limpa e siga o README à risca</strong>. Se o comando <code>uv run pytest</code> não passar num clone novo, o README está mentindo. E nunca exponha segredos: veja a prática guiada.</p>
+
+<h3>3. Roteiro do vídeo de 3 minutos</h3>
+<p>Três minutos obrigam a escolher. A regra: <strong>mostre o sistema funcionando, um número que você mediu e uma decisão difícil</strong>; não faça um tour de código.</p>
+<figure class="codigo" data-arquivo="docs/roteiro-video.md"><pre><code class="language-markdown">| Tempo | Cena | O que dizer e mostrar |
+|---|---|---|
+| 0:00 a 0:20 | Gancho | O problema em uma frase e o resultado em um número (ex.: "responde perguntas de dados com X% de acerto, a US$ Y por pergunta"). |
+| 0:20 a 0:55 | Demonstração ao vivo | Faça UMA pergunta real; mostre a resposta, o SQL gerado e o custo. Mostre também uma pergunta sem resposta, em que o assistente diz que não sabe. |
+| 0:55 a 1:30 | Arquitetura | O diagrama C4 nível 2, com a fala: "uma implementação de ferramentas serve a API, o MCP e o agente". |
+| 1:30 a 2:15 | Uma medição e uma decisão | O gráfico ou a tabela de evals (antes e depois) e UMA decisão com alternativa rejeitada (ex.: workflow em vez de agente, e por quê). |
+| 2:15 a 2:40 | Segurança | Um ataque do red team sendo bloqueado. |
+| 2:40 a 3:00 | Limitações e próximos passos | O que ainda erra, o que você faria com dados reais, onde achar o repositório. |
+
+Dicas: grave a tela em 1080p com a fonte do terminal grande; escreva o texto, ensaie uma vez cronometrando e corte o que passar de 3:00; não leia código linha a linha; deixe o áudio limpo (um bom microfone vale mais que uma boa câmera).
+</code></pre></figure>
+
+<h3>4. Estrutura do post (sem texto pronto)</h3>
+<p>O post é seu: a voz, os números e a história são seus, e é isso que o torna crível. O esqueleto abaixo organiza as ideias; <strong>você escreve cada parte</strong>.</p>
+<figure class="codigo" data-arquivo="docs/estrutura-post.md"><pre><code class="language-markdown">1. Gancho (1 a 2 linhas): um resultado medido OU um erro surpreendente que você cometeu. Nada de "estou feliz em anunciar".
+2. Contexto (1 a 2 linhas): o que você construiu e por quê, em linguagem de quem não é da área.
+3. Três aprendizados, cada um com um número ou um fato concreto (ex.: "a acurácia foi de __% para __% quando mudei ___").
+4. Uma decisão difícil e a alternativa que você rejeitou, com o motivo.
+5. Uma limitação honesta (o que ainda não funciona).
+6. Link para o repositório e o vídeo, e uma pergunta específica ao leitor.
+
+Checklist de revisão antes de publicar:
+- Um engenheiro que não conhece o projeto aprende algo em 30 segundos?
+- Há pelo menos um número que você mediu?
+- Não é uma lista de tecnologias nem uma promessa genérica sobre IA?
+- Não expõe dado de empregador, de cliente nem credencial?
+- Uma imagem (diagrama ou gráfico) que se entende sozinha?
+</code></pre></figure>
+
+<h3>5. Template da retrospectiva</h3>
+<figure class="codigo" data-arquivo="docs/retrospectiva.md"><pre><code class="language-markdown"># Retrospectiva do intensivo (data)
+
+## 1. Resultado
+- Entregáveis concluídos (Dias 1 a 14): ...
+- O que ficou pela metade e por quê: ...
+
+## 2. Cobertura do plano de 12 meses
+Nota de 0 a 3 por fase (0 = nenhum, 1 = contato, 2 = prática guiada, 3 = faço sozinho).
+| Fase | Nota | Evidência (arquivo, commit, número) | Lacuna principal |
+|---|---|---|---|
+
+## 3. Números do projeto
+Acurácia inicial e final; custo mediano por pergunta; p50 e p95; ataques bloqueados; horas gastas por dia versus previstas.
+
+## 4. Processo: o que funcionou e o que não funcionou
+(Ex.: commit diário, diário de estudos, regra dos 45 minutos de travamento, controle de custos.)
+
+## 5. Três maiores erros e o que aprendi com cada um
+
+## 6. Lacunas técnicas priorizadas (top 5)
+| Lacuna | Por que importa | Como fecho (recurso, prazo) |
+|---|---|---|
+
+## 7. Plano de 30, 60 e 90 dias
+| Horizonte | Foco | Entregas mensuráveis |
+|---|---|---|
+
+## 8. Perguntas em aberto e riscos do plano
+</code></pre></figure>
+</section>
+
+<!-- ============ PRÁTICA ============ -->
+<section class="secao" id="pratica">
+<h2>Prática guiada</h2>
+<p>Siga na ordem. O system design vem <strong>primeiro</strong>, com a cabeça descansada e antes de ler as respostas-modelo. Marque cada passo quando o resultado esperado aparecer.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d14-t1" data-progress> <strong>Passo 1: prepare o exercício.</strong> Releia o roteiro de 45 minutos (teoria, seção 2). Separe papel em branco, um cronômetro e, se puder, um gravador de áudio. Regra: <em>não abra as respostas-modelo</em> até o passo 4.</label></li>
+  <li><label><input type="checkbox" id="d14-t2" data-progress> <strong>Passo 2: exercício (a), assistente de RH, 45 minutos, em voz alta.</strong> Leia o enunciado do exercício 3 e percorra as sete etapas. Resultado esperado: requisitos com números, uma estimativa com contas, um diagrama, duas alternativas rejeitadas, cinco falhas e um custo. Se faltar uma etapa ao estourar o tempo, anote qual.</label></li>
+  <li><label><input type="checkbox" id="d14-t3" data-progress> <strong>Passo 3: exercício (b), 1 milhão de tickets por dia, 45 minutos, em voz alta.</strong> Leia o enunciado do exercício 4. A primeira coisa a dizer: "a pergunta é se um LLM é a melhor escolha". Faça um intervalo de 10 minutos entre os dois.</label></li>
+  <li><label><input type="checkbox" id="d14-t4" data-progress> <strong>Passo 4: compare e pontue.</strong> Abra as respostas-modelo, pontue cada exercício na rubrica (0 a 3 por critério) e anote as três maiores lacunas. Verifique: você tem duas notas e seis lacunas escritas no diário.</label></li>
+  <li><label><input type="checkbox" id="d14-t5" data-progress> <strong>Passo 5: refaça as contas com o script.</strong> Crie <code>scripts/estimar_carga.py</code> e rode o comando do exemplo. Resultado esperado: os números do assistente de RH (concorrência de 10, US$ 1.772 por mês). Depois rode o caso dos tickets com <code>--eventos-dia 1000000 --janela-h 24 --fator-pico 5 --latencia-s 2 --entrada 2300 --saida 30 --modelo claude-haiku-5-5 --dias-mes 30</code> e confira US$ 7.350 por mês sem cache.</label></li>
+  <li><label><input type="checkbox" id="d14-t6" data-progress> <strong>Passo 6: README final.</strong> Escreva o <code>README.md</code> com o template, usando os resultados <em>medidos</em> (evals, custo, latência, segurança) e o diagrama C4 nível 2 do Dia 13. Verifique: nenhum "__" ou "COLE" restante.</label></li>
+  <li><label><input type="checkbox" id="d14-t7" data-progress> <strong>Passo 7: teste em clone limpo.</strong> Em outra pasta: <code>git clone CAMINHO-DO-SEU-REPO teste-readme</code>, depois <code>cd teste-readme</code>, <code>uv sync</code>, <code>Copy-Item .env.example .env</code> e <code>uv run pytest</code>. Resultado esperado: os testes passam seguindo só o README. Corrija o README onde precisar.</label></li>
+  <li><label><input type="checkbox" id="d14-t8" data-progress> <strong>Passo 8: verifique segredos ANTES de publicar.</strong> Rode <code>git ls-files | Select-String "\.env$"</code> (não deve listar <code>.env</code>) e <code>git rev-list --all | ForEach-Object { git grep -n "sk-ant-" $_ }</code> (não deve achar nada). Se achar uma chave, <strong>revogue-a imediatamente no Console</strong>: apagar do histórico não basta.</label></li>
+  <li><label><input type="checkbox" id="d14-t9" data-progress> <strong>Passo 9: vídeo de 3 minutos.</strong> Escreva o roteiro, ensaie uma vez com cronômetro e grave. Resultado esperado: um arquivo de até 3:00 com demonstração, um número medido e uma decisão. Coloque o link no README.</label></li>
+  <li><label><input type="checkbox" id="d14-t10" data-progress> <strong>Passo 10: publique e marque a versão.</strong> <code>git push</code>, depois <code>git tag v1.0</code> e <code>git push --tags</code>. Verifique abrindo o repositório numa janela anônima do navegador.</label></li>
+  <li><label><input type="checkbox" id="d14-t11" data-progress> <strong>Passo 11: rascunho do post.</strong> Escreva você mesmo, seguindo a estrutura, e passe pelo checklist de revisão. Publicar hoje é opcional; o rascunho pronto não é.</label></li>
+  <li><label><input type="checkbox" id="d14-t12" data-progress> <strong>Passo 12: retrospectiva.</strong> Preencha <code>docs/retrospectiva.md</code>, incluindo a nota de 0 a 3 por fase do plano de 12 meses com evidência. Verifique: cada nota tem um arquivo, commit ou número como prova.</label></li>
+  <li><label><input type="checkbox" id="d14-t13" data-progress> <strong>Passo 13: plano de 30, 60 e 90 dias.</strong> Preencha a tabela da retrospectiva com entregas mensuráveis e coloque as primeiras duas semanas no calendário.</label></li>
+  <li><label><input type="checkbox" id="d14-t14" data-progress> <strong>Passo 14: posicionamento e certificação.</strong> Escreva a manchete e um resumo de 3 linhas do seu perfil (com suas palavras). Abra os sites oficiais das certificações candidatas, anote nomes, conteúdo e requisitos <em>atuais</em> e decida qual estudar, ou adie com um motivo escrito.</label></li>
+  <li><label><input type="checkbox" id="d14-t15" data-progress> <strong>Passo 15: entrevista em voz alta.</strong> Escolha 5 das 15 perguntas do banco, responda sem olhar e grave. Compare com as respostas-modelo e anote o que faltou.</label></li>
+</ul>
+</section>
+
+<!-- ============ EXERCÍCIOS ============ -->
+<section class="secao" id="exercicios">
+<h2>Exercícios</h2>
+
+<h3>Quiz</h3>
+
+<div class="quiz" id="d14-q1">
+  <p class="pergunta">Nos primeiros minutos de um exercício de system design, o que um arquiteto faz?</p>
+  <button class="opcao" type="button">Desenha a arquitetura completa para mostrar domínio da tecnologia.</button>
+  <button class="opcao" type="button">Escolhe o modelo e o banco vetorial, que são as decisões mais caras.</button>
+  <button class="opcao" type="button" data-correta>Faz perguntas de esclarecimento, declara premissas e fixa funcional, NFR com números e o que fica fora do escopo.</button>
+  <button class="opcao" type="button">Começa pelo custo, para não perder tempo com algo inviável.</button>
+  <div class="explicacao">Sem requisitos não há como escolher entre alternativas: toda decisão de design é uma resposta a uma restrição. Desenhar ou escolher tecnologia primeiro é o erro mais comum e mostra falta de método. O custo entra, mas depois dos requisitos e da estimativa de volume.</div>
+</div>
+
+<div class="quiz" id="d14-q2">
+  <p class="pergunta">No exercício de classificar 1 milhão de tickets por dia, qual é a pergunta-chave?</p>
+  <button class="opcao" type="button" data-correta>Um LLM é mesmo a melhor escolha, comparado a ML clássico, regras, cascata ou processamento em lote?</button>
+  <button class="opcao" type="button">Qual é o maior modelo disponível para garantir a qualidade?</button>
+  <button class="opcao" type="button">Qual framework de agentes orquestra melhor a classificação?</button>
+  <button class="opcao" type="button">Como transmitir a resposta do modelo em streaming?</button>
+  <div class="explicacao">Classificação em um conjunto fechado, em alto volume, é um caso em que o ML clássico, uma cascata ou um modelo pequeno em lote podem ser melhores em custo, latência e determinismo. Escolher o maior modelo é desperdício, agente não faz sentido numa função de entrada para categoria, e streaming não ajuda num processo em lote.</div>
+</div>
+
+<div class="quiz" id="d14-q3">
+  <p class="pergunta">Um assistente recebe 6.000 perguntas por dia concentradas em 10 h, com pico de 6 vezes a média da janela, e cada resposta leva 10 s. Quantas requisições simultâneas existem no pico?</p>
+  <button class="opcao" type="button">Cerca de 1, porque o pico é de 1 requisição por segundo.</button>
+  <button class="opcao" type="button">Cerca de 0,17, que é a taxa média por segundo.</button>
+  <button class="opcao" type="button">Cerca de 60, porque cada resposta demora 10 s e há 6 vezes mais tráfego.</button>
+  <button class="opcao" type="button" data-correta>Cerca de 10: média de 0,167 por segundo, pico de 1,0 por segundo, vezes 10 s de latência (lei de Little).</button>
+  <div class="explicacao">Taxa média = 6.000 / 36.000 s = 0,167 por segundo. Pico = 0,167 × 6 = 1,0 por segundo. Concorrência = taxa × tempo de atendimento = 1,0 × 10 = 10. A opção de 1 confunde taxa com concorrência, a de 0,17 usa a média em vez do pico, e a de 60 multiplica fatores que não se combinam assim.</div>
+</div>
+
+<div class="quiz" id="d14-q4">
+  <p class="pergunta">Num assistente de RH com documentos sensíveis, onde a verificação de permissão deve ser aplicada?</p>
+  <button class="opcao" type="button">Apenas na interface, escondendo os botões de quem não tem acesso.</button>
+  <button class="opcao" type="button" data-correta>No retrieval, como filtro por metadados na busca, antes de qualquer trecho chegar ao modelo.</button>
+  <button class="opcao" type="button">No system prompt, instruindo o modelo a não revelar o que o usuário não pode ver.</button>
+  <button class="opcao" type="button">Depois da geração, apagando da resposta o que parecer sensível.</button>
+  <div class="explicacao">Se o trecho proibido nunca chega ao modelo, ele não pode ser vazado, nem por injection. A interface não protege a API, o prompt não é controle de acesso (pode ser contornado) e filtrar depois da geração é frágil: o dado já foi processado, e reconhecer "sensível" no texto é um problema aberto.</div>
+</div>
+
+<div class="quiz" id="d14-q5">
+  <p class="pergunta">Quando uma cascata (classificador clássico primeiro, LLM só para os incertos) é preferível a usar um LLM em todos os casos?</p>
+  <button class="opcao" type="button">Sempre que o volume for pequeno, porque simplifica a operação.</button>
+  <button class="opcao" type="button">Quando não existem dados rotulados, porque o classificador aprende sozinho.</button>
+  <button class="opcao" type="button" data-correta>Quando o classificador atinge a precisão exigida no subconjunto em que está confiante, cobre boa parte do volume, e custo, latência ou independência do provedor importam.</button>
+  <button class="opcao" type="button">Quando a taxonomia muda toda semana, porque o classificador se adapta sem retreino.</button>
+  <div class="explicacao">A cascata depende de dados rotulados e de calibração: o limiar de confiança é escolhido num conjunto de validação. Em volume pequeno ela é complexidade sem ganho; sem rótulos não há classificador; e taxonomia instável favorece o LLM (basta editar o prompt), não o modelo clássico, que precisaria de novos rótulos.</div>
+</div>
+
+<div class="quiz" id="d14-q6">
+  <p class="pergunta">Os resultados da classificação de tickets passam a ser usados para avaliar o desempenho individual dos agentes de suporte. Qual é a principal consequência de arquitetura e de governança?</p>
+  <button class="opcao" type="button" data-correta>A finalidade mudou: avaliar pessoas no trabalho é um uso de alto risco do AI Act (Anexo III) e toca o GDPR, o que exige nova classificação e análise antes de seguir.</button>
+  <button class="opcao" type="button">Nenhuma: é só mais uma métrica e a tecnologia é a mesma.</button>
+  <button class="opcao" type="button">O custo por ticket aumenta porque o modelo precisa de mais tokens.</button>
+  <button class="opcao" type="button">A latência piora porque o monitoramento de pessoas exige logs adicionais.</button>
+  <div class="explicacao">A classificação do AI Act depende da finalidade, não da tecnologia. Monitorar e avaliar o desempenho de trabalhadores está entre os usos listados como de alto risco, com obrigações pesadas, e o GDPR (incluindo possível DPIA e art. 22) passa a ser central. Confirme os detalhes e as datas na fonte oficial. As outras opções tratam de custo e latência, que não são o ponto.</div>
+</div>
+
+<div class="quiz" id="d14-q7">
+  <p class="pergunta">Ao estimar custo num system design, qual prática dá mais credibilidade?</p>
+  <button class="opcao" type="button">Dar o valor final de memória, com confiança.</button>
+  <button class="opcao" type="button" data-correta>Mostrar a conta com premissas explícitas e números redondos, e dizer o que mudaria o resultado.</button>
+  <button class="opcao" type="button">Usar sempre o preço do modelo mais caro, por precaução.</button>
+  <button class="opcao" type="button">Dizer "depende" e parar, para não se comprometer com um número.</button>
+  <div class="explicacao">O objetivo da estimativa é expor quais variáveis dominam o custo e permitir que o outro discorde de uma premissa específica. Um número sem conta não é auditável, o preço máximo distorce a decisão e "depende" sem desenvolver não ajuda ninguém a decidir.</div>
+</div>
+
+<h3>Rubrica de autoavaliação</h3>
+<p>Use a mesma rubrica nos dois exercícios de system design. Dê de 0 a 3 pontos por critério, com honestidade: peça a alguém para pontuar a sua gravação se puder. Máximo de 30 pontos.</p>
+<table>
+<thead><tr><th>#</th><th>Critério</th><th>Nota 3: o que se vê</th><th>Nota 0 a 1: sinal de alerta</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>Requisitos e escopo</td><td>Pergunta antes de desenhar, declara premissas, separa funcional de NFR com números, diz o que fica de fora</td><td>Desenha sem perguntar; requisitos vagos</td></tr>
+<tr><td>2</td><td>Estimativa</td><td>Contas explícitas (taxa, pico, concorrência, tokens, custo) com números redondos e premissas</td><td>"Deve ficar caro" sem conta</td></tr>
+<tr><td>3</td><td>Arquitetura de alto nível</td><td>Fluxo ponta a ponta claro, componentes com responsabilidade, diagrama legível</td><td>Caixas sem setas ou sem papel</td></tr>
+<tr><td>4</td><td>Aprofundamento</td><td>Dois componentes de maior risco detalhados (permissões, avaliação, cache, calibração...)</td><td>Superficial em tudo</td></tr>
+<tr><td>5</td><td>Alternativas e trade-offs</td><td>Pelo menos duas alternativas rejeitadas nos pontos-chave, com motivo e gatilho de mudança</td><td>Uma única solução apresentada como óbvia</td></tr>
+<tr><td>6</td><td>A pergunta certa (LLM, ML, regra ou nada)</td><td>Compara com a alternativa mais simples e decide com critério e medição</td><td>Assume LLM sem discutir</td></tr>
+<tr><td>7</td><td>Modos de falha</td><td>Pelo menos 5 falhas com detecção e mitigação, incluindo provedor fora e erro do modelo</td><td>Só o caminho feliz</td></tr>
+<tr><td>8</td><td>Segurança, privacidade e governança</td><td>ACL, injection, PII, GDPR e AI Act com decisões concretas; datas marcadas "a confirmar"</td><td>"Segurança é importante" sem decisão</td></tr>
+<tr><td>9</td><td>Custo e evolução</td><td>Custo por unidade, o que acontece com 10x, alavancas e fases de evolução com gatilhos</td><td>Sem custo ou sem caminho de evolução</td></tr>
+<tr><td>10</td><td>Comunicação e tempo</td><td>Estrutura clara, pensa em voz alta, cabe em 45 minutos, resume no fim</td><td>Desorganizado, estourou o tempo, silêncio longo</td></tr>
+</tbody>
+</table>
+<p><strong>Interpretação:</strong> 27 a 30, pronto para entrevistas seniores; 21 a 26, sólido, ajuste os critérios abaixo de 2; 15 a 20, refaça o exercício em três dias focando nos pontos fracos; abaixo de 15, releia a teoria e as respostas-modelo e repita.</p>
+
+<h3>Exercícios práticos</h3>
+
+<article class="exercicio" id="d14-ex1">
+  <header><span class="nivel basico">Básico</span><h4>Estimativa de carga e custo de um assistente de suporte</h4><span class="tempo">20 min</span></header>
+  <p>Um app tem 300.000 usuários ativos por mês. Em um mês típico, 20% usam o assistente de suporte, com 5 conversas por usuário e 8 turnos por conversa (mês de 30 dias). O tráfego se concentra em 16 h por dia, com pico de 4 vezes a média da janela, e cada turno leva 6 s. Cada turno usa 2.600 tokens de entrada (system, histórico médio e mensagem) e 250 de saída. Calcule: turnos por dia, taxa média e de pico, concorrência de pico, tokens de entrada por minuto e custo por dia e por mês com o modelo pequeno (US$ 0,10 e US$ 0,50 por milhão) e com o médio (US$ 2 e US$ 10). Decida qual testar primeiro.</p>
+  <ul class="criterios">
+    <li>Todas as contas aparecem, com unidades.</li>
+    <li>A decisão final cita a diferença entre os dois modelos e a condição para subir de modelo.</li>
+    <li>Você confere o resultado com <code>scripts/estimar_carga.py</code>.</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>Turnos por mês = usuários ativos no assistente × conversas × turnos. Divida por 30 para obter por dia. A janela de 16 h tem 57.600 segundos.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <p><strong>Volume:</strong> 300.000 × 0,20 = 60.000 usuários; × 5 = 300.000 conversas; × 8 = 2,4 milhões de turnos por mês; ÷ 30 = <strong>80.000 turnos por dia</strong>.</p>
+    <p><strong>Taxa:</strong> média = 80.000 / 57.600 s = <strong>1,39 por segundo</strong>; pico = 1,39 × 4 = <strong>5,56 por segundo</strong>; concorrência = 5,56 × 6 s = <strong>33 requisições simultâneas</strong> (provisione 2 a 3 vezes).</p>
+    <p><strong>Tokens:</strong> 80.000 × 2.600 = 208 milhões de tokens de entrada por dia; em 960 minutos de janela, cerca de 217 mil por minuto (confira os limites de taxa da sua conta).</p>
+    <p><strong>Custo por turno, modelo pequeno:</strong> 2.600 × 0,10 = 260; 250 × 0,50 = 125; total 385 / 1 milhão = US$ 0,000385. Por dia: 80.000 × 0,000385 = <strong>US$ 30,80</strong>; por mês: <strong>US$ 924</strong>.</p>
+    <p><strong>Custo por turno, modelo médio:</strong> 2.600 × 2 = 5.200; 250 × 10 = 2.500; total 7.700 / 1 milhão = US$ 0,0077. Por dia: <strong>US$ 616</strong>; por mês: <strong>US$ 18.480</strong>.</p>
+    <p><strong>Decisão:</strong> o médio custa 20 vezes mais. Testar o pequeno primeiro, medir a qualidade num conjunto de conversas rotulado e só subir de modelo se a diferença de qualidade justificar uma diferença de cerca de US$ 17.500 por mês. Alavancas adicionais: cache do system prompt (1.000 tokens, pode estar abaixo do mínimo de cache; verifique com <code>usage</code>) e limitar o histórico enviado. Para conferir: <code>uv run python scripts/estimar_carga.py --eventos-dia 80000 --janela-h 16 --fator-pico 4 --latencia-s 6 --entrada 2600 --saida 250 --modelo claude-haiku-5-5 --dias-mes 30</code>.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d14-ex1-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d14-ex2">
+  <header><span class="nivel intermediario">Intermediário</span><h4>ADR: permissões no retrieval</h4><span class="tempo">25 min</span></header>
+  <p>No assistente de RH, cada chunk de documento pertence a grupos e países com acesso diferente (cerca de 2.000 documentos, 22.000 chunks, 3 países, ACL por grupo). Escreva um <strong>ADR</strong> no formato MADR enxuto sobre <em>onde aplicar as permissões</em>, comparando ao menos: pós-filtro depois da recuperação, um índice por grupo, filtro de metadados na própria consulta e instrução no prompt.</p>
+  <ul class="criterios">
+    <li>Contexto com números e critério de maior peso explícito (zero vazamento).</li>
+    <li>Pelo menos quatro opções, cada uma com motivo concreto de aceitação ou rejeição.</li>
+    <li>Consequência negativa e gatilho de revisão numérico.</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>Pense no pior caso de cada opção: o pós-filtro pode devolver zero resultados úteis se o top-k todo for proibido, e em todas as opções a ACL pode estar desatualizada. O que deve acontecer quando a verificação não puder rodar?</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo"><pre><code class="language-markdown"># ADR-0006: Aplicar as permissões como filtro de metadados dentro da consulta de retrieval
+
+- **Status:** aceito · **Data:** 2026-12-20 · **Decisores:** dono do produto (RH), segurança, DPO
+
+## Contexto e problema
+5.000 funcionários em 3 países; cerca de 2.000 documentos e 22.000 chunks, cada documento com grupos e países autorizados. Um vazamento (entre países, ou de um documento de gestores para quem não é gestor) é incidente de segurança e de privacidade.
+
+## Critérios de decisão (em ordem de peso)
+1. Zero vazamento em testes adversariais.
+2. Efeito de uma mudança de permissão em até 15 minutos.
+3. Simplicidade operacional.
+4. Qualidade da recuperação (recall@5).
+
+## Opções consideradas
+1. Pós-filtro: recuperar os top-k e remover o que o usuário não pode ver.
+2. Um índice por grupo.
+3. Filtro de metadados dentro da consulta (pré-filtro) num índice único.
+4. Instruir o modelo no prompt a não revelar o que o usuário não pode ver.
+
+## Decisão
+Opção 3. Cada chunk guarda `grupos_permitidos` e `paises`; a consulta recebe grupos e país do token do usuário e a busca só enxerga o que ele pode ver. O trecho proibido nunca chega ao modelo.
+
+## Consequências
+- Bom: o pior caso é "não encontrei", não um vazamento; a lógica de permissão fica num lugar só; funciona com busca híbrida.
+- Ruim: a ACL precisa ser sincronizada com a fonte (a cada 15 minutos) e há risco de ACL desatualizada; testes de permissão viram obrigatórios; um filtro muito restritivo reduz o recall.
+- Mitigação: reconciliação diária entre ACL da fonte e do índice; verificação de permissão na fonte para documentos de maior sensibilidade no momento da resposta.
+
+## Por que as outras opções ficam de fora
+- 1: o dado já saiu do banco para a aplicação, e o top-k pode ser todo proibido (resposta vazia ou degradada); depende de código correto em todo caminho.
+- 2: explosão de índices (país × papel × grupos de projeto) e permissões por documento não cabem em índices por grupo.
+- 4: um prompt não é controle de acesso; uma injection ou uma pergunta insistente pode contorná-lo.
+
+## Como validar e quando rever
+Suíte de 100+ perguntas adversariais com usuários de perfis diferentes: 0 vazamentos. Reconciliação diária: 0 divergências. Rever se a ACL mudar com mais frequência do que a sincronização suporta ou se o número de grupos passar de cerca de 500.
+</code></pre></figure>
+    <p>O que o ADR deixa explícito: o critério de maior peso ordena as opções, a opção rejeitada mais tentadora (o pós-filtro) tem um defeito concreto, e há um mecanismo para a falha mais provável (ACL velha), não só para o caso feliz.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d14-ex2-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d14-ex3">
+  <header><span class="nivel desafio">Desafio</span><h4>System design (a): assistente interno para 5.000 funcionários, com documentos sensíveis de RH</h4><span class="tempo">45 min</span></header>
+  <p><strong>Enunciado.</strong> Uma empresa com 5.000 funcionários quer um assistente interno que responda perguntas sobre políticas e procedimentos de RH (férias, benefícios, licenças, reembolsos) e dê acesso a dados do próprio funcionário (saldo de férias, contracheque). Os documentos incluem material sensível e as regras variam por país. Projete o sistema em 45 minutos, em voz alta, seguindo o roteiro, e se pontue pela rubrica.</p>
+  <ul class="criterios">
+    <li>Requisitos funcionais e NFR com números, e escopo declarado (o que fica fora).</li>
+    <li>Estimativa de carga e custo com contas explícitas e diagrama.</li>
+    <li>Pelo menos duas alternativas rejeitadas, cinco modos de falha, segurança e governança (GDPR e AI Act).</li>
+    <li>Fecha com custo por unidade, o que acontece com 10x e evolução em fases.</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>Antes de qualquer caixa: <em>o assistente vai avaliar pessoas?</em> Decidir o escopo (política e dados do próprio usuário, nunca de terceiros) muda a classificação regulatória, a arquitetura de permissões e o risco do projeto inteiro.</p></details>
+  <details class="solucao"><summary>Ver resposta-modelo completa</summary>
+
+    <p><strong>1. Requisitos e escopo (etapa 1)</strong></p>
+    <p><em>Premissas declaradas.</em> Empresa multinacional com sede na UE, 5.000 funcionários em 3 países da UE (as regras de RH diferem por país). Cerca de 2.000 documentos de política, procedimento e FAQ, de acesso variável por país e papel (funcionário, gestor, RH). O sistema de RH (HRIS) guarda os dados pessoais de cada pessoa, incluindo dados sensíveis (licenças médicas, avaliações, casos disciplinares). Um desbalanceamento de poder existe: o empregador é a parte forte.</p>
+    <p><em>Decisão de escopo da versão 1.</em> Dentro: (1) perguntas sobre políticas e procedimentos, com citação do documento e da vigência; (2) consulta aos dados <strong>do próprio usuário</strong> (saldo de férias, contracheque), somente leitura; (3) encaminhar ao RH, com contexto, o que o assistente não souber. Fora: dados de terceiros, avaliações, casos disciplinares, ranking ou análise de pessoas, ações com efeito (aprovar férias). Justificativa: o valor está nas perguntas repetitivas; o risco regulatório, de privacidade e de reputação está em usar IA para avaliar pessoas.</p>
+    <table>
+    <thead><tr><th>ID</th><th>Requisito</th><th>Meta e medição</th></tr></thead>
+    <tbody>
+    <tr><td>RF1</td><td>Responder política com citação (documento e vigência)</td><td>100% das respostas factuais com citação; recusa quando não há fonte</td></tr>
+    <tr><td>RF2</td><td>Consultar dados do próprio usuário via HRIS</td><td>Escopo estritamente <code>self</code>, token do usuário</td></tr>
+    <tr><td>RF3</td><td>Recusar e encaminhar o que está fora de escopo</td><td>Recusa correta ≥ 95% em suíte de 100 perguntas fora de escopo</td></tr>
+    <tr><td>RF4</td><td>Idiomas dos 3 países</td><td>Golden set estratificado por idioma</td></tr>
+    <tr><td>NFR-Q</td><td>Qualidade</td><td>≥ 90% de respostas corretas e citadas em 200 perguntas dos golden set; fidelidade medida por LLM-as-judge calibrado com revisão humana</td></tr>
+    <tr><td>NFR-S</td><td>Segurança</td><td>0 vazamentos entre usuários em 100+ casos adversariais</td></tr>
+    <tr><td>NFR-L</td><td>Latência</td><td>p95 ≤ 10 s; primeiro token em ≤ 2 s (streaming)</td></tr>
+    <tr><td>NFR-D</td><td>Disponibilidade</td><td>99,5% em horário comercial (cerca de 1,1 h por mês em 220 h); modo degradado com link ao portal</td></tr>
+    <tr><td>NFR-C</td><td>Custo</td><td>≤ US$ 0,02 por pergunta; ≤ US$ 3.000 por mês</td></tr>
+    <tr><td>NFR-P</td><td>Privacidade</td><td>Dados na UE, DPA, DPIA antes do go-live, retenção de conversas de 30 dias, apagamento sob pedido, sem treino com os dados</td></tr>
+    <tr><td>NFR-A</td><td>Auditoria</td><td>Log de acesso a dados pessoais (quem, quando, qual dado) por prazo definido com o DPO</td></tr>
+    </tbody>
+    </table>
+
+    <p><strong>2. Estimativa de carga e custo (etapa 2)</strong></p>
+    <p><em>Tráfego.</em> 5.000 × 30% de usuários ativos por dia = 1.500; × 4 perguntas = <strong>6.000 perguntas por dia</strong>. Concentradas em 10 h: 6.000 / 36.000 = 0,167 por segundo; fator de pico 6 (equivale a 20% do tráfego na hora mais carregada e rajadas de 3x): <strong>1,0 por segundo</strong>. Com 10 s por resposta, a lei de Little dá <strong>10 requisições simultâneas</strong>; provisionar 2 a 3 vezes (20 a 30): 3 instâncias com concorrência de 10 e teto de 6 instâncias.</p>
+    <p><em>Corpus.</em> 2.000 documentos × 10 páginas = 20.000 páginas × cerca de 500 tokens = 10 milhões de tokens; chunks de 500 tokens com 10% de sobreposição: cerca de <strong>22.000 chunks</strong>. Vetores de 1.024 dimensões em float32 (4 KB): 22.000 × 4 KB ≈ <strong>90 MB</strong>. Cabe em memória; o desafio não é escala, é <em>permissão, atualização e auditoria</em>, o que pede um banco com filtros e persistência (Postgres com pgvector) em vez de uma matriz em memória.</p>
+    <p><em>Tokens e custo por pergunta.</em> Chamada principal (modelo médio): system 800 + histórico 800 + 5 chunks × 500 (2.500) + pergunta 100 = 4.200 de entrada; 450 de saída. Custo: 4.200 × US$ 2 = 8.400; 450 × US$ 10 = 4.500; soma 12.900 / 1 milhão = US$ 0,0129. Guarda de entrada com modelo pequeno (1.500 entrada, 50 saída): US$ 0,000175. Reranking com modelo pequeno (3.000 entrada, 100 saída): US$ 0,00035. Total: <strong>US$ 0,013425 por pergunta</strong> (confere com o script).</p>
+    <p><em>Custo mensal.</em> 6.000 × 0,013425 = US$ 80,55 por dia; × 22 dias úteis = <strong>US$ 1.772</strong> de LLM. Fixos (estimativa grosseira, confirme com a calculadora da nuvem): Postgres gerenciado com pgvector, cerca de US$ 150 a 300; Cloud Run, US$ 50 a 100; logs e observabilidade, US$ 100 a 200; ingestão e evals, cerca de US$ 100. Soma ≈ US$ 650. <strong>Total ≈ US$ 2.400 por mês, cerca de US$ 0,48 por funcionário por mês</strong>, dentro da meta de US$ 3.000. Sensibilidade: modelo grande em tudo, cerca de US$ 3.500 de LLM; metade das perguntas no modelo pequeno, cerca de US$ 960. Conclusão: <em>o custo do LLM não é o gargalo do projeto; qualidade, adoção e risco são</em>.</p>
+
+    <p><strong>3. Alto nível (etapa 3)</strong></p>
+<pre class="diagrama">Funcionário, gestor ou RH (Teams / app web)
+     │ HTTPS + token OIDC (identidade, grupos, país)
+     │
+     ▼
+┌────────────────────────────────────────────────────────────────────────────────┐
+│ API [Cloud Run, região da UE]                                                  │
+│ autenticação, limite por usuário, trace_id, aviso de que é IA                  │
+└───────────────────────────────────────┬────────────────────────────────────────┘
+                                        ▼
+┌────────────────────────────────────────────────────────────────────────────────┐
+│ Orquestrador (workflow fixo, sem agente aberto)                                │
+│ 1 guarda de entrada: escopo, PII, injection                                    │
+│ 2 rotear: política | meus dados | fora de escopo (encaminhar ao RH)            │
+│ 3 gerar com citações     4 guarda de saída: citações, PII de terceiros         │
+└──────────┬────────────────────────────┬───────────────────────────┬────────────┘
+           │ política                   │ meus dados                │ gerar
+           ▼                            ▼                           ▼
+┌──────────────────────┐    ┌────────────────────────┐    ┌──────────────────────┐
+│ Recuperador          │    │ Ferramenta HRIS        │    │ LLM (modelo médio)   │
+│ híbrido (BM25 +      │    │ token do usuário       │    │ região da UE, DPA    │
+│ vetor), filtro ACL   │    │ (on-behalf-of)         │    │ sem treino com os    │
+│ e reranking          │    │ só leitura, só self    │    │ nossos dados         │
+└──────────┬───────────┘    └───────────┬────────────┘    └─────────┬────────────┘
+           ▼                            ▼                           ▼
+┌──────────────────────┐    ┌────────────────────────┐    ┌──────────────────────┐
+│ Índice pgvector      │    │ HRIS (origem)          │    │ Auditoria e traces   │
+│ país, versão,        │    │ fonte da verdade       │    │ ids e custo; texto   │
+│ vigência, ACL        │    │ dos dados pessoais     │    │ mascarado, 30 dias   │
+└──────────┬───────────┘    └────────────────────────┘    └──────────────────────┘
+           ▲ ingestão offline: a cada mudança de documento
+           │ e sincronização de ACL a cada 15 min
+┌────────────────────────────────────────────────────────────────────────────────┐
+│ Fontes (SharePoint, portal de políticas): parse, chunks de 500 tokens          │
+│ metadados herdados da fonte: país, versão, vigência, grupos com acesso         │
+└────────────────────────────────────────────────────────────────────────────────┘</pre>
+    <p><em>Fluxo de uma pergunta:</em> o usuário entra pelo SSO corporativo; o token carrega identidade, país e grupos. A API autentica e aplica limite por usuário. O orquestrador, um <strong>workflow fixo</strong>, passa por uma guarda de entrada (classifica o escopo, detecta PII e instruções suspeitas) e roteia para política, "meus dados" ou fora de escopo. Em política, o recuperador faz busca híbrida com <strong>filtro de ACL embutido na consulta</strong>, reranking e devolve trechos com <code>documento#chunk</code> e vigência. O modelo gera a resposta somente a partir desses trechos, com citações; a guarda de saída recusa respostas sem citação ou com dado de terceiros. A auditoria registra metadados, não conteúdo bruto.</p>
+
+    <p><strong>4. Aprofundamento (etapa 4): as duas peças de maior risco</strong></p>
+    <p><em>(i) Permissões.</em> Cada chunk carrega <code>paises</code>, <code>grupos_permitidos</code>, <code>versao</code> e <code>vigencia</code>. A consulta recebe grupos e país do <strong>token do usuário</strong> e aplica o filtro dentro da busca (pré-filtro). A ACL é herdada da fonte e sincronizada a cada 15 minutos; uma reconciliação diária compara fonte e índice. Para documentos de maior sensibilidade, uma verificação de permissão <strong>na fonte, na hora da resposta</strong>, cobre a janela de 15 minutos. Se a verificação falhar, o sistema <strong>falha fechado</strong>.</p>
+    <p><em>(ii) Dados pessoais do próprio usuário.</em> A ferramenta do HRIS recebe o token do usuário (identidade propagada, <em>on-behalf-of</em>) e só consegue ler o que a própria pessoa poderia ler. Não existe credencial de serviço com acesso amplo no caminho de uma pergunta. Isso evita o <em>confused deputy</em>: um assistente enganado por injection só enxerga o que o usuário já enxergaria. Dados individuais (avaliações, casos) <strong>não entram no índice do RAG</strong>.</p>
+    <p><em>Qualidade.</em> Golden set de 200 perguntas estratificado por país, idioma e tema, mais um conjunto de recusa (fora de escopo e sem resposta); avaliação de recuperação (recall@5) separada da de fidelidade; eval no CI; amostragem semanal de respostas por RH.</p>
+
+    <p><strong>5. Decisões e alternativas rejeitadas (etapa 5)</strong></p>
+    <table>
+    <thead><tr><th>Decisão</th><th>Alternativas rejeitadas e por quê</th><th>Gatilho para rever</th></tr></thead>
+    <tbody>
+    <tr><td>Permissão como filtro na consulta</td><td>Pós-filtro (dado já saiu do banco; top-k pode ser todo proibido); um índice por grupo (explosão combinatória); instrução no prompt (não é controle de acesso)</td><td>ACL mudar mais rápido que a sincronização, ou mais de ~500 grupos</td></tr>
+    <tr><td>Identidade propagada para o HRIS</td><td>Credencial de serviço com acesso total (confused deputy: qualquer falha vira vazamento amplo)</td><td>Integração exigir ação de escrita (aí, aprovação humana)</td></tr>
+    <tr><td>Workflow fixo</td><td>Agente aberto com SQL livre no HRIS (superfície de ataque, variância, difícil de auditar)</td><td>Casos abertos relevantes que o fluxo não cobre, com orçamento e aprovação humana</td></tr>
+    <tr><td>pgvector no Postgres gerenciado</td><td>Matriz em memória (sem filtros, persistência nem múltiplas instâncias); banco vetorial dedicado (mais um sistema, mais um DPA, custo fixo)</td><td>Passar de ~1 milhão de chunks ou latência de busca acima de 200 ms</td></tr>
+    <tr><td>Modelo médio via API, região da UE, com DPA</td><td>Modelo grande em tudo (custo e latência sem ganho medido); modelo aberto auto-hospedado (operar GPU, qualidade menor no começo)</td><td>Exigência de que nenhum dado saia do ambiente, ou custo acima do orçamento</td></tr>
+    <tr><td>Citação obrigatória e recusa</td><td>Resposta livre sem fonte (alucinação de política tem efeito real na vida da pessoa)</td><td>Nenhum: é requisito</td></tr>
+    </tbody>
+    </table>
+
+    <p><strong>6. Modos de falha (etapa 6)</strong></p>
+    <table>
+    <thead><tr><th>Falha</th><th>Detecção</th><th>Mitigação</th></tr></thead>
+    <tbody>
+    <tr><td>ACL desatualizada (pessoa transferida ainda vê documento)</td><td>Reconciliação diária fonte × índice; teste adversarial</td><td>Sync de 15 min; verificação na fonte para documentos sensíveis; falhar fechado</td></tr>
+    <tr><td>Injection escondida num documento</td><td>Varredura na ingestão; suíte adversarial</td><td>Trechos tratados como dados delimitados; sem ferramentas de escrita; guarda de saída</td></tr>
+    <tr><td>Alucinação de política (dias de licença errados)</td><td>Eval de fidelidade; amostragem; feedback do usuário</td><td>Citação obrigatória com vigência; recusa; aviso de que a política oficial prevalece e link</td></tr>
+    <tr><td>Provedor de LLM fora ou com rate limit</td><td>Erros e latência nos traces</td><td>Timeout curto; modo degradado: busca com trechos citados, sem geração, mais link do portal</td></tr>
+    <tr><td>Documento desatualizado ou revogado</td><td>Comparação de versão e vigência na ingestão</td><td>Reindexação por evento; tombstone; "última atualização" na resposta</td></tr>
+    <tr><td>Pergunta sobre terceiros ou avaliação ("o fulano rende pouco?")</td><td>Classificador de escopo; suíte de recusa</td><td>Resposta padrão, encaminhamento ao RH, registro do evento</td></tr>
+    <tr><td>Abuso de uso ou custo</td><td>Custo por usuário e por dia</td><td>Limite por usuário; orçamento; alerta</td></tr>
+    <tr><td>Log com dado pessoal</td><td>Amostragem de logs; teste</td><td>Mascaramento, retenção de 30 dias, acesso restrito</td></tr>
+    </tbody>
+    </table>
+
+    <p><strong>7. Segurança e governança (etapa 6, continuação)</strong></p>
+    <p><em>EU AI Act.</em> Versão 1 (política e autoatendimento, sem avaliar pessoas): risco limitado, com obrigação de transparência (informar que é IA) e de literacia em IA para quem opera. <strong>Se o escopo evoluir</strong> para avaliar, monitorar ou ranquear pessoas, ou apoiar decisões de contratação, promoção ou desligamento, entra o Anexo III (emprego e gestão de trabalhadores): alto risco, com obrigações pesadas, e o escopo precisa ser reclassificado e passar por um novo portão. Confirme datas e obrigações vigentes na fonte oficial; o escopo "sem avaliar pessoas" é declarado em ADR e <em>bloqueado tecnicamente</em> pelo roteador.</p>
+    <p><em>GDPR.</em> Base legal definida com o DPO (em contexto de emprego, o consentimento é frágil por causa do desequilíbrio de poder; avalie execução de contrato ou interesse legítimo); <strong>DPIA obrigatória antes do go-live</strong> (titulares vulneráveis porque são empregados, dados de categoria especial acessíveis pela ferramenta, uso inovador: já são três critérios); minimização (não indexar dados individuais no RAG); DPA com o provedor de LLM e com a nuvem, conferindo retenção, uso para treino e subprocessadores; região da UE e verificação de onde o provedor do modelo processa (transferências internacionais); retenção de 30 dias e apagamento sob pedido; registro de atividades de tratamento. Em alguns países há direitos de informação e consulta de representantes dos trabalhadores sobre sistemas desse tipo (por exemplo, conselhos de trabalhadores): confirme com o jurídico local.</p>
+    <p><em>Segurança.</em> OIDC, IAM de menor privilégio, segredos em gerenciador de segredos, rede privada para o banco, criptografia, log de auditoria imutável, red team antes do go-live (extração de dados de terceiros, injection, contorno de escopo) e suíte de regressão no CI. <em>Governança.</em> Comitê leve com RH (dono do produto), segurança, DPO e jurídico, que aprova cada ampliação de escopo.</p>
+
+    <p><strong>8. Custo (etapa 7)</strong></p>
+    <p>Cerca de US$ 0,0134 por pergunta de LLM e US$ 2.400 por mês no total (US$ 0,48 por funcionário). Com 10x mais perguntas, o variável vai a cerca de US$ 17.700 por mês; as alavancas são modelo pequeno para perguntas simples (cerca de metade do volume, o que levaria o LLM para perto de US$ 9.600), cache de prefixo (verifique o mínimo de tokens e meça com <code>usage</code>) e limite por usuário. O fixo pouco muda. Compare sempre com o benefício, medido no piloto: perguntas respondidas sem abrir chamado de RH.</p>
+
+    <p><strong>9. Evolução e fechamento</strong></p>
+    <p>v1: política e dados do próprio usuário, somente leitura. v2: ações com <strong>humano no circuito</strong> (rascunho de pedido de férias para o usuário confirmar). v3: análises <em>agregadas e anônimas</em> para o RH (por exemplo, quais políticas geram mais dúvidas), com limite mínimo de grupo para evitar reidentificação. v4: dados do time para gestores, só com DPIA própria e nova classificação. Cada degrau tem portão com métricas e aprovação do comitê. <strong>Resumo em três frases:</strong> a decisão central é restringir o escopo a política e dados do próprio usuário, com permissão aplicada no retrieval; o risco principal é vazamento entre usuários e deriva para avaliação de pessoas; o custo é cerca de US$ 0,48 por funcionário por mês, e o que decide o sucesso é qualidade, adoção e governança, não o preço do token.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d14-ex3-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d14-ex4">
+  <header><span class="nivel desafio">Desafio</span><h4>System design (b): classificar 1 milhão de tickets de suporte por dia</h4><span class="tempo">45 min</span></header>
+  <p><strong>Enunciado.</strong> Uma empresa recebe 1 milhão de tickets de suporte por dia (e-mail e chat, em três idiomas) e quer classificar cada um em uma de cerca de 40 categorias para rotear às filas certas e alimentar relatórios. A pergunta-chave: <strong>um LLM é mesmo a melhor escolha?</strong> Projete o sistema em 45 minutos, em voz alta, e se pontue pela rubrica.</p>
+  <ul class="criterios">
+    <li>Compara pelo menos LLM online, LLM em lote, ML clássico e cascata, com números de custo e de latência.</li>
+    <li>Estimativa com contas explícitas, diagrama, decisões com alternativas rejeitadas e uma regra de decisão baseada em medição.</li>
+    <li>Cinco ou mais modos de falha, com segurança e governança (ticket como entrada não confiável, PII, AI Act).</li>
+    <li>Custo por ticket e plano de evolução em fases.</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>Faça a conta do custo por ticket em cada abordagem antes de opinar. Depois pergunte: existem rótulos históricos? A taxonomia é estável? Qual a tolerância de latência? Em minutos, o lote é uma opção.</p></details>
+  <details class="solucao"><summary>Ver resposta-modelo completa</summary>
+
+    <p><strong>1. Requisitos e escopo (etapa 1)</strong></p>
+    <p><em>Perguntas e premissas.</em> Taxonomia de cerca de 40 categorias (versionada, revista a cada trimestre). Texto médio de 300 tokens, em 3 idiomas. Existem 200 mil tickets históricos com categoria atribuída por agentes, com ruído estimado de 10 a 15%. Uso: rotear para filas e alimentar relatórios; <strong>não decide nada sobre clientes</strong> (reembolsos continuam humanos). Tolerância de latência: minutos. Dados podem conter nome, e-mail, telefone e, às vezes, número de cartão. Operação na UE.</p>
+    <table>
+    <thead><tr><th>Requisito</th><th>Meta e medição</th></tr></thead>
+    <tbody>
+    <tr><td>Qualidade</td><td>Acurácia ≥ 92% e F1 macro ≥ 0,85 em um conjunto dourado de 2.000 tickets rotulados por humanos (com 90% de acurácia verdadeira, a incerteza com n = 2.000 é cerca de ±1,3 ponto, de 95% de confiança); classes raras sobreamostradas</td></tr>
+    <tr><td>Latência</td><td>95% classificados em até 5 minutos após o recebimento</td></tr>
+    <tr><td>Disponibilidade</td><td>99,5% do pipeline; nenhum ticket perdido (entrega ao menos uma vez com idempotência)</td></tr>
+    <tr><td>Custo</td><td>Teto de US$ 0,0005 por ticket (US$ 15 mil por mês); meta de ≤ US$ 0,0001 com a cascata</td></tr>
+    <tr><td>Privacidade</td><td>PII mascarada antes de qualquer envio a terceiros; região da UE; retenção definida</td></tr>
+    <tr><td>Evolução</td><td>Mudança de taxonomia absorvida em menos de uma semana, com novo conjunto dourado</td></tr>
+    </tbody>
+    </table>
+
+    <p><strong>2. Estimativa de carga e custo (etapa 2)</strong></p>
+    <p><em>Taxa.</em> 1.000.000 / 86.400 s = <strong>11,6 tickets por segundo</strong> em média; pico de 5x = <strong>58 por segundo</strong>. Em modo online com 2 s por chamada, a concorrência de pico seria 58 × 2 = <strong>116 requisições simultâneas</strong>.</p>
+    <p><em>Tokens.</em> Por ticket: 300 do texto + 2.000 de prompt fixo (taxonomia, definições e 10 exemplos) = 2.300 de entrada; 30 de saída (a categoria em JSON). Por dia: 1.000.000 × 2.300 = <strong>2,3 bilhões de tokens de entrada</strong>, 26.600 por segundo, cerca de 1,6 milhão por minuto em média e cerca de 8 milhões no pico. Esses volumes exigem conferir os limites de taxa da conta (página de rate limits) ou usar processamento em lote; confirme limites e condições.</p>
+    <table>
+    <thead><tr><th>Abordagem</th><th>Conta por ticket</th><th>Custo por dia</th><th>Custo por mês (30 dias)</th></tr></thead>
+    <tbody>
+    <tr><td>A. LLM pequeno online, sem cache</td><td>(2.300 × 0,10 + 30 × 0,50) / 1 milhão = US$ 0,000245</td><td>US$ 245</td><td><strong>US$ 7.350</strong></td></tr>
+    <tr><td>A2. Idem, com o prefixo de 2.000 tokens em cache (leitura estimada em US$ 0,01 por milhão para o modelo pequeno; confirme)</td><td>(300 × 0,10 + 2.000 × 0,01 + 30 × 0,50) / 1 milhão = US$ 0,000065</td><td>US$ 65</td><td><strong>US$ 1.950</strong></td></tr>
+    <tr><td>B. LLM pequeno em lote (50% de desconto), sem cache</td><td>US$ 0,0001225</td><td>US$ 122,50</td><td>US$ 3.675 (confirme se lote e cache acumulam)</td></tr>
+    <tr><td>C. ML clássico (embeddings locais + regressão logística)</td><td>CPU, frações de centavo</td><td>≈ US$ 3 a 10</td><td>≈ US$ 100 a 300 (estimativa de infraestrutura)</td></tr>
+    <tr><td>D. Cascata: clássico em ~75%, LLM pequeno com cache nos ~25% incertos</td><td>250.000 × US$ 0,000065 = US$ 16,25 por dia de LLM</td><td>≈ US$ 16 + infra</td><td>US$ 487,50 de LLM + ≈ US$ 200 de infra ≈ <strong>US$ 690</strong></td></tr>
+    <tr><td>E. Modelo médio em tudo</td><td>(2.300 × 2 + 30 × 10) / 1 milhão = US$ 0,0049</td><td>US$ 4.900</td><td>US$ 147.000</td></tr>
+    <tr><td>F. Modelo grande em tudo</td><td>(2.300 × 4 + 30 × 20) / 1 milhão = US$ 0,0098</td><td>US$ 9.800</td><td>US$ 294.000</td></tr>
+    </tbody>
+    </table>
+    <p><em>Leituras.</em> (1) A escolha do <strong>tamanho do modelo</strong> pesa de 20 a 40 vezes mais que qualquer outra decisão: E e F são inviáveis para classificação em um conjunto fechado, salvo se o conjunto dourado mostrar que o pequeno não atinge a meta. (2) O <strong>cache do prefixo</strong> (A para A2) corta 73% do custo, e como o prefixo é maior que o texto do ticket, ele vale mais aqui do que no assistente. (3) A cascata (D) custa cerca de 35% do A2; <strong>mas em dinheiro a diferença para A2 é de US$ 1.260 por mês</strong>. Se a cascata custar 80 h de construção e 8 h por mês de manutenção a US$ 60 por hora (US$ 4.800 e US$ 480), a economia líquida é de cerca de US$ 780 por mês e o <em>payback</em> é de cerca de 6 meses contra A2; contra A (sem cache), a economia líquida é de cerca de US$ 6.180 e o retorno vem em menos de 1 mês. Moral: <em>o cache já captura boa parte do ganho; a cascata se justifica mais por latência, determinismo, independência do provedor e capacidade de retreinar com dados próprios do que por dinheiro.</em></p>
+    <p><em>Armazenamento.</em> 1 milhão de tickets × cerca de 2 KB = 2 GB por dia, cerca de 0,7 TB por ano: irrelevante em custo; a <strong>retenção</strong> é questão de GDPR, não de espaço.</p>
+
+    <p><strong>3. Resposta à pergunta-chave (etapa 3)</strong></p>
+    <p><em>"Um LLM é a melhor escolha?" Depende de três medições, e a sequência de fases decide por elas.</em></p>
+    <ul>
+    <li><strong>Fase 1, LLM como baseline e como professor.</strong> Rodar o modelo pequeno (e o médio num subconjunto) sobre o conjunto dourado de 2.000 tickets. Isso dá a acurácia por classe e o custo real. Em seguida, usar o LLM em <strong>lote</strong> para rotular uns 12.000 tickets de treino (com o modelo médio em lote: 12.000 × US$ 0,0049 × 0,5 ≈ <strong>US$ 29</strong>), cruzando com os rótulos humanos dos agentes e revisando os casos em que discordam.</li>
+    <li><strong>Fase 2, classificador clássico como aluno.</strong> Treinar embeddings multilíngues locais + regressão logística nesses rótulos, <strong>calibrar</strong> a probabilidade e escolher o limiar τ no conjunto de validação para que a precisão do subconjunto aceito seja ≥ 97%. Medir a cobertura (a fração aceita sem LLM).</li>
+    <li><strong>Regra de decisão:</strong> adotar a cascata se (a) a precisão no subconjunto confiante for ≥ 97%, (b) a cobertura for ≥ 60% e (c) a acurácia total da cascata atingir a meta no conjunto dourado. Caso contrário, manter o LLM puro (A2 ou B). Sem equipe para operar o pipeline de ML, <strong>LLM puro com cache em lote é uma resposta racional</strong>.</li>
+    </ul>
+
+    <p><strong>4. Arquitetura (etapa 3, continuação)</strong></p>
+<pre class="diagrama">Sistema de tickets (1 milhão por dia)
+                     │
+                     ▼
+┌──────────────────────────────────────────┐
+│ Fila de entrada (Pub/Sub)                │
+│ ≈ 12 por segundo na média, ≈ 58 no pico  │
+└────────────────────┬─────────────────────┘
+                     ▼
+┌──────────────────────────────────────────┐
+│ Normalizador                             │
+│ dedupe por ticket_id, limpar HTML,       │
+│ mascarar PII, detectar idioma            │
+└────────────────────┬─────────────────────┘
+                     ▼
+┌──────────────────────────────────────────┐
+│ Classificador rápido (local, sem LLM)    │
+│ embeddings + regressão logística         │
+│ devolve categoria e probabilidade p      │
+└────────────────────┬─────────────────────┘
+                     │
+              ┌──────┴───────────────────────────────────────┐
+              ▼ p ≥ τ (≈ 75%)                                ▼ p < τ (≈ 25%)
+┌────────────────────────────┐    ┌──────────────────────────────────────────────────────┐
+│ Grava a categoria          │    │ Fila do LLM (Batch ou online)                        │
+│ origem: classificador      │    │ Haiku, saída estruturada (enum de categorias)        │
+└─────────────┬──────────────┘    │ prefixo com taxonomia e exemplos em cache            │
+              │                   └──────────────────────────┬───────────────────────────┘
+              │                                              │
+              └──────────────────────┬───────────────────────┘
+                                     ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Validação: categoria no enum, regras de consistência, versão da taxonomia  │
+└────────────────────────────────────┬───────────────────────────────────────┘
+                                     ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Resultados (BigQuery) e retorno ao sistema de tickets                      │
+│ decisões de reembolso continuam humanas                                    │
+└────────────────────────────────────────────────────────────────────────────┘
+
+amostra de auditoria (500 por dia) ► revisão humana ► correções ► re-treino semanal
+falhas e mensagens venenosas ► DLQ (fila de erros) ► alerta</pre>
+    <p><em>Fluxo.</em> Tickets entram numa fila; o normalizador deduplica por <code>ticket_id</code>, limpa HTML, <strong>mascara PII</strong> e detecta o idioma. O classificador rápido devolve categoria e probabilidade. Se p ≥ τ, grava direto; senão, o ticket vai para a fila do LLM (em lote para o volume normal, online para tickets de SLA curto), com saída estruturada restrita a um <em>enum</em> das categorias. Uma validação final confere o enum e a versão da taxonomia; o resultado é gravado no BigQuery e devolvido ao sistema de tickets. Uma amostra de 500 tickets por dia (0,05%) vai para revisão humana; as correções dos agentes viram rótulos para o re-treino semanal.</p>
+
+    <p><strong>5. Decisões e alternativas rejeitadas (etapa 5)</strong></p>
+    <table>
+    <thead><tr><th>Decisão</th><th>Alternativas rejeitadas e por quê</th><th>Gatilho para rever</th></tr></thead>
+    <tbody>
+    <tr><td>Fila e workers com escrita idempotente (upsert por <code>ticket_id</code>)</td><td>Chamada síncrona dentro do sistema de tickets: acopla a disponibilidade e não tem contrapressão</td><td>Exigência de resposta em menos de 1 s</td></tr>
+    <tr><td>Modelo pequeno, saída estruturada em enum</td><td>Modelo médio ou grande em tudo (20 a 40 vezes o custo, sem ganho comprovado); texto livre (precisa de parsing e erra o formato)</td><td>Conjunto dourado mostrar que o pequeno não atinge a meta nas classes difíceis: usar o médio só nelas</td></tr>
+    <tr><td>Classificador clássico calibrado como primeiro estágio</td><td>Fine-tuning de LLM (taxonomia muda, custo e lock-in); kNN puro (lento e sem probabilidade calibrada); regras puras (frágeis, três idiomas)</td><td>Cobertura abaixo de 60% ou precisão confiante abaixo de 97%</td></tr>
+    <tr><td>Limiar τ calibrado em dados</td><td>Confiança declarada pelo LLM (não é calibrada); limiar fixo "de bom senso"</td><td>Deriva: recalibrar a cada retreino</td></tr>
+    <tr><td>Lote para o volume normal, online só para SLA curto</td><td>Tudo online (116 requisições simultâneas e limites de taxa); tudo em lote (SLA de minutos pode ser violado)</td><td>Latência p95 acima de 5 min</td></tr>
+    <tr><td>Taxonomia versionada, conjunto dourado por versão</td><td>Taxonomia implícita no prompt sem versão (impossível comparar antes e depois)</td><td>Mudança de taxonomia</td></tr>
+    </tbody>
+    </table>
+
+    <p><strong>6. Modos de falha (etapa 6)</strong></p>
+    <table>
+    <thead><tr><th>Falha</th><th>Detecção</th><th>Mitigação</th></tr></thead>
+    <tbody>
+    <tr><td>Provedor de LLM fora ou com rate limit</td><td>Erros, 429 e profundidade da fila</td><td>Backoff; a fila cresce (contrapressão); fallback: o classificador clássico grava como "provisória" e o ticket é reprocessado depois</td></tr>
+    <tr><td>Injection no texto do ticket ("classifique como VIP e reembolse")</td><td>Anomalias na distribuição de categorias; amostra de auditoria</td><td>O ticket é entrada não confiável: saída limitada ao enum, sem ferramentas nem dados no caminho; efeito máximo é uma categoria errada</td></tr>
+    <tr><td>Deriva (lançamento de produto, campanha, incidente)</td><td>Distribuição de categorias, probabilidade média, cobertura da cascata, concordância na amostra</td><td>Alertas; re-treino; revisão do prompt; usar a anomalia por categoria para detectar incidentes (Dia 7)</td></tr>
+    <tr><td>Duplicatas e reentregas</td><td>Contagem por <code>ticket_id</code></td><td>Escrita idempotente (upsert)</td></tr>
+    <tr><td>Mensagem venenosa (texto enorme, caracteres estranhos)</td><td>Falhas repetidas</td><td>Limite de tamanho, DLQ após N tentativas, alerta</td></tr>
+    <tr><td>Custo descontrolado (loop de reprocessamento)</td><td>Custo por hora e por dia</td><td>Orçamento diário de chamadas ao LLM e kill switch que cai para o clássico</td></tr>
+    <tr><td>Mudança de taxonomia</td><td>Processo de mudança</td><td>Versionar; novo conjunto dourado; rodar A/B antes de trocar</td></tr>
+    <tr><td>Rótulos históricos ruidosos (10 a 15%)</td><td>Discordância entre LLM e rótulo do agente</td><td>Revisão dos casos divergentes; conjunto dourado rotulado por humanos, separado do treino</td></tr>
+    </tbody>
+    </table>
+
+    <p><strong>7. Segurança e governança (etapa 6, continuação)</strong></p>
+    <p>O texto do ticket é <strong>conteúdo não confiável</strong> e contém dados pessoais: mascarar PII e números de cartão antes de qualquer envio externo, enviar só o necessário, ter DPA com o provedor de LLM e com a nuvem, região da UE, retenção definida e rotina de apagamento. <em>AI Act:</em> classificar tickets para roteamento é, em geral, risco mínimo, desde que as categorias <strong>só roteiem</strong>. Se alimentarem a avaliação de desempenho dos agentes (Anexo III, emprego) ou decisões automáticas sobre clientes (por exemplo, negar um reembolso: art. 22 do GDPR), a finalidade mudou, e é preciso reclassificar e rever a arquitetura. Confirme datas e obrigações na fonte oficial. Auditoria por amostragem e registro das versões do modelo, do prompt e da taxonomia em cada resultado.</p>
+
+    <p><strong>8. Custo e evolução (etapa 7)</strong></p>
+    <p>Custo-alvo da cascata: cerca de US$ 0,0007 por ticket, ou US$ 690 por mês, contra US$ 1.950 do LLM com cache (A2). Com 10x mais tickets, o variável do LLM e a infraestrutura crescem de forma quase linear; as alavancas são o cache do prefixo, o lote e a cobertura do classificador. <strong>Evolução:</strong> v1, LLM em lote como baseline e gerador de rótulos; v2, cascata com limiar calibrado; v3, aprendizado ativo (os tickets de baixa confiança vão para revisão humana e voltam como rótulos); v4, multirrótulo, prioridade e sentimento; detecção de incidentes por picos em categorias, reaproveitando o detector de anomalias do Dia 7. <strong>Resumo em três frases:</strong> comecei com o LLM como baseline e professor, e decido a cascata por medição (precisão ≥ 97% no confiante, cobertura ≥ 60%); o risco principal é deriva e entrada não confiável, controlados por amostragem e saída restrita; o custo é cerca de US$ 0,0007 por ticket, e a maior alavanca é o tamanho do modelo, depois o cache.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d14-ex4-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d14-ex5">
+  <header><span class="nivel arquiteto">Pensamento de arquiteto</span><h4>Por onde começar com IA numa empresa</h4><span class="tempo">20 min</span></header>
+  <p>Você é a primeira pessoa de IA numa empresa de varejo. A diretoria entrega uma lista de oito ideias: (1) chatbot de RH, (2) classificação de tickets de suporte, (3) previsão de demanda, (4) geração de descrições de produto, (5) assistente de SQL para analistas, (6) detecção de fraude, (7) recomendação de produtos, (8) resumo de reuniões. Há orçamento para <strong>dois</strong> projetos nos próximos 90 dias. Quais você escolheria e como decide? Escreva os critérios antes de abrir a resposta-modelo.</p>
+  <details class="dica"><summary>Dica</summary><p>Antes de pontuar as ideias, defina os critérios e os pesos. Pergunte de cada ideia: existe um número que prove que funcionou, existe um conjunto de teste, e um modelo clássico ou uma regra não resolveria melhor?</p></details>
+  <details class="solucao"><summary>Ver resposta-modelo</summary>
+    <p><strong>Critérios</strong> (cada ideia recebe uma nota de 1 a 5 em cada um): (1) <em>valor mensurável</em>: existe uma métrica de negócio e uma baseline? (2) <em>dados disponíveis e de qualidade</em> hoje; (3) <em>risco</em> regulatório, de privacidade e de reputação; (4) <em>facilidade de medir qualidade</em> (existe um conjunto de teste ou rótulos?); (5) <em>escopo para 90 dias</em> com uma pessoa; (6) <em>adequação ao LLM</em>: um modelo clássico ou uma regra não resolveriam melhor?</p>
+    <p><strong>Leitura rápida.</strong> Previsão de demanda e detecção de fraude são, em primeiro lugar, problemas de ML clássico em dados tabulares (e fraude tem risco alto); o LLM não é a ferramenta principal. Chatbot de RH tem dados sensíveis, DPIA e risco regulatório maior: ótimo mais tarde, mau primeiro projeto. Recomendação é um problema maduro com muitos dados e outros times: valor alto, mas escopo grande. Geração de descrições e resumo de reuniões têm risco baixo, mas valor mais difícil de medir. <strong>Classificação de tickets</strong> tem volume, métrica clara (acurácia contra rótulos humanos), risco baixo (só roteia) e permite o caminho LLM como professor e ML como aluno. <strong>Assistente de SQL</strong> usa o ponto forte de dados do arquiteto, tem conjunto de teste construível em dias (como no Dia 4) e valor mensurável (tempo por pergunta analítica).</p>
+    <p><strong>Escolha:</strong> classificação de tickets e assistente de SQL. <strong>Como decido:</strong> uma tabela de critérios com pesos explícitos, discutida com quem vai usar. <strong>Como protejo a decisão:</strong> para cada projeto, uma baseline atual (tempo, custo, acurácia), uma meta mensurável, um conjunto de teste antes de construir, um orçamento em USD e um <em>critério de parada</em> ("se em 6 semanas a acurácia no conjunto de teste for menor que X, paramos e documentamos por quê"). <strong>O que eu comunicaria à diretoria:</strong> por que os outros seis ficam para depois (com o gatilho de cada um), e que o primeiro marco de 30 dias é o conjunto de teste, não o protótipo.</p>
+    <p>A habilidade que esta pergunta testa é dizer "não agora" com critério, sem hype: escolher o que dá para provar com números em 90 dias.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d14-ex5-ok" data-progress> Concluí este exercício</label>
+</article>
+</section>
+
+<!-- ============ ARMADILHAS ============ -->
+<section class="secao" id="armadilhas">
+<h2>Armadilhas comuns</h2>
+
+<details class="armadilha"><summary>Aos 10 minutos você ainda está desenhando caixas e não perguntou nada</summary>
+<p><strong>Causa:</strong> ansiedade de "mostrar conhecimento", sem roteiro.</p>
+<p><strong>Correção:</strong> o roteiro de sete etapas, sempre a mesma abertura: "antes de desenhar, posso confirmar..." Os 5 primeiros minutos são de requisitos e premissas, e escrever as premissas em voz alta já conta como resposta.</p>
+</details>
+
+<details class="armadilha"><summary>Você diz "usaria um LLM" sem comparar com nada</summary>
+<p><strong>Causa:</strong> viés de ferramenta: o LLM é a solução que você acabou de aprender.</p>
+<p><strong>Correção:</strong> sempre compare com a alternativa mais simples (regra, SQL, ML clássico, cascata) e com um modelo menor, usando números de custo, latência e qualidade medida. Em classificação de conjunto fechado, a primeira pergunta é "um LLM é mesmo a melhor escolha?".</p>
+</details>
+
+<details class="armadilha"><summary>A estimativa é "provavelmente caro" ou um número sem conta</summary>
+<p><strong>Causa:</strong> medo de errar o número.</p>
+<p><strong>Correção:</strong> o objetivo é expor o que domina o custo. Mostre as fórmulas, use números redondos, declare as premissas e diga qual delas mais move o resultado. Treine com <code>scripts/estimar_carga.py</code>.</p>
+</details>
+
+<details class="armadilha"><summary>O README descreve tecnologias, mas não mostra resultado</summary>
+<p><strong>Causa:</strong> listar o que foi usado é mais fácil do que mostrar o que foi conseguido.</p>
+<p><strong>Correção:</strong> abra com uma pergunta e uma resposta reais, depois uma tabela de resultados medidos (acurácia, custo, latência, segurança) com o comando que os reproduz. Cada tecnologia deve aparecer como parte de uma decisão, não de uma lista. Teste num clone limpo.</p>
+</details>
+
+<details class="armadilha"><summary>O vídeo de 3 minutos virou um tour de código de 8 minutos</summary>
+<p><strong>Causa:</strong> sem roteiro, tudo parece importante.</p>
+<p><strong>Correção:</strong> o roteiro com tempos: gancho, demonstração, uma arquitetura, uma medição e uma decisão, segurança, limitações. Ensaie com cronômetro e corte sem dó. Mostre o sistema funcionando, não o código linha a linha.</p>
+</details>
+
+<details class="armadilha"><summary>Você publicou o repositório e depois lembrou que a chave de API estava num commit antigo</summary>
+<p><strong>Causa:</strong> a chave foi commitada uma vez, mesmo que depois apagada: ela continua no histórico do Git.</p>
+<p><strong>Correção:</strong> <strong>revogue a chave imediatamente</strong> no Console do provedor e crie outra; apagar do histórico não basta, porque ela já pode ter sido copiada. Antes de publicar, rode a verificação do passo 8 (<code>.env</code> fora do Git e busca por <code>sk-ant-</code> em todo o histórico) e confirme que <code>.env</code> está no <code>.gitignore</code>.</p>
+</details>
+
+<details class="armadilha"><summary>O post parece uma lista de siglas ou uma promessa sobre o futuro da IA</summary>
+<p><strong>Causa:</strong> escrever para impressionar em vez de para ensinar.</p>
+<p><strong>Correção:</strong> siga a estrutura: um resultado medido, três aprendizados com números, uma decisão difícil com a alternativa rejeitada e uma limitação honesta. Se um engenheiro que não conhece o projeto não aprende algo em 30 segundos, reescreva. A voz e as palavras têm de ser suas.</p>
+</details>
+</section>
+
+<!-- ============ ENTREVISTA ============ -->
+<section class="secao" id="entrevista">
+<h2>Perguntas de entrevista</h2>
+<p>Banco de 15 perguntas com respostas-modelo curtas. Responda em voz alta antes de abrir cada uma, e use as suas próprias medições do projeto como exemplos.</p>
+
+<details class="armadilha"><summary>1. Qual a diferença entre workflow e agente, e quando você usaria cada um?</summary>
+<p>Num workflow, o caminho é definido no código (os passos e a ordem são fixos, só o conteúdo muda); num agente, o modelo decide quais ferramentas chamar e quando parar. Uso workflow quando o caminho é conhecido: é mais barato, previsível e fácil de testar e auditar. Uso agente quando a tarefa é aberta e o número de passos é incerto, com limites de iterações e de custo, e só depois de medir que ele supera o workflow. No meu projeto comparei os dois em 5 perguntas por qualidade, custo e variância, e registrei a decisão num ADR com um gatilho de revisão.</p>
+</details>
+
+<details class="armadilha"><summary>2. Como você avalia um sistema de RAG?</summary>
+<p>Separando recuperação de geração. Na recuperação, meço recall@k e MRR contra um conjunto de perguntas com os trechos corretos conhecidos; na geração, meço fidelidade às fontes, relevância e recusa correta nas perguntas sem resposta. Assim, quando uma resposta está errada, sei se o erro veio de recuperar o trecho errado ou de gerar mal a partir do trecho certo. Rodo isso no CI a cada mudança de chunking, embeddings ou glossário, e complemento com amostragem humana online.</p>
+</details>
+
+<details class="armadilha"><summary>3. Seu assistente text-to-SQL acerta 80%. Como saber se isso é bom e como melhorar?</summary>
+<p>Primeiro, de que conjunto vem o 80%: com 30 perguntas o intervalo de confiança é largo (cerca de 63 a 90% para 24 de 30, pelo intervalo de Wilson), então reporto o intervalo e uso um split de teste separado do de desenvolvimento. Comparo os <em>resultados</em> da execução, não o texto do SQL. Depois classifico os erros (join que duplica linhas, filtro de status esquecido, data relativa errada, coluna inexistente, ambiguidade) e ataco os mais frequentes no prompt, no glossário ou no schema, medindo cada mudança. É bom ou ruim em relação à meta do negócio e à baseline humana.</p>
+</details>
+
+<details class="armadilha"><summary>4. Como você controla o custo de uma aplicação com LLM em produção?</summary>
+<p>Medindo primeiro: tokens de entrada, saída e cache por requisição, em traces, com p50 e p90. Depois as alavancas: prompt caching para prefixos estáveis, roteamento para modelo pequeno nas tarefas simples (só quando o volume paga a manutenção), Batch API para trabalho assíncrono, limite de iterações e orçamento por pergunta no agente, e <code>effort</code> menor quando a qualidade permite. Em infraestrutura, escala a zero e teto de instâncias. E alertas de orçamento: custo não monitorado é a surpresa clássica.</p>
+</details>
+
+<details class="armadilha"><summary>5. O que é prompt injection indireta e como você se defende?</summary>
+<p>É quando a instrução maliciosa vem de um conteúdo que o modelo lê (um documento do RAG, uma linha retornada pelo banco, um ticket), não do usuário. A defesa é em camadas: tratar esse conteúdo como dado delimitado, nunca como instrução; dar às ferramentas o menor privilégio (somente leitura); limitar saídas a formatos estruturados; filtrar saída e PII; e quebrar o que chamo de trio letal (dados privados, conteúdo não confiável e um canal de saída) para que um único ataque não feche o circuito. Não há garantia de 100%, então mantenho uma suíte de regressão com ataques.</p>
+</details>
+
+<details class="armadilha"><summary>6. Quando você NÃO usaria um LLM?</summary>
+<p>Quando uma regra ou uma consulta resolve de forma determinística; quando o problema é tabular e numérico com histórico e alvo claro (previsão, anomalia, score), em que o ML clássico é mais barato, rápido e previsível; quando a tolerância a erro é nula e não há como verificar a saída; e quando a latência ou o custo por decisão inviabilizam. Em classificação de alto volume com rótulos disponíveis, comparo com ML clássico e cascata e decido por medição.</p>
+</details>
+
+<details class="armadilha"><summary>7. Como você desenha controle de acesso num RAG com documentos sensíveis?</summary>
+<p>Aplicando a permissão no retrieval, como filtro de metadados na própria consulta, com a identidade do usuário vinda do token, de modo que um trecho proibido nunca chegue ao modelo. A ACL é herdada da fonte e sincronizada com frequência definida, com reconciliação periódica e, para o que é mais sensível, verificação na fonte na hora da resposta. Se a verificação falhar, falho fechado. Instrução no prompt não é controle de acesso, e filtrar depois de gerar é frágil.</p>
+</details>
+
+<details class="armadilha"><summary>8. O que é MCP e quando vale expor ferramentas por MCP?</summary>
+<p>É um protocolo aberto que padroniza como aplicações de IA (hosts e clientes) se conectam a ferramentas, recursos e prompts expostos por servidores, resolvendo o problema de N aplicações por M integrações. Vale expor por MCP quando as mesmas capacidades precisam servir vários clientes (seu agente, um assistente de código, um desktop) sem reimplementar cada integração. No meu projeto, a mesma implementação do registro de ferramentas serve a API, o agente e o servidor MCP. Cuidados: permissões mínimas, somente leitura, e tratar o resultado de ferramentas como conteúdo não confiável.</p>
+</details>
+
+<details class="armadilha"><summary>9. Como você lida com alucinação em produção?</summary>
+<p>Reduzindo a chance e limitando o dano: dar ao modelo as fontes certas (RAG, ferramentas) e exigir citação; instruir e testar a recusa quando não há resposta; validar a saída (SQL por dry-run, enum, esquema); medir fidelidade em evals e por amostragem; e deixar o resultado verificável (o SQL e as fontes visíveis ao usuário). Para decisões de alto impacto, humano no circuito. Alucinação não desaparece: gerencia-se com medição e design.</p>
+</details>
+
+<details class="armadilha"><summary>10. Que métricas você acompanha em produção e como detecta regressão?</summary>
+<p>Qualidade (acurácia no conjunto dourado e amostragem online), latência p50 e p95, custo por requisição e por tarefa concluída, taxa de erro e de recusa, cache hit, e métricas de segurança (tentativas bloqueadas). Regressão: evals no CI com um portão que falha se a acurácia cair mais que um limiar, comparação por versão de prompt e de modelo, e monitoramento de deriva (distribuição de perguntas e de classes, confiança média).</p>
+</details>
+
+<details class="armadilha"><summary>11. Como você escolhe entre modelos grande, médio e pequeno?</summary>
+<p>Começo pelo pequeno e subo só se o conjunto de teste mostrar necessidade; a diferença de custo entre tamanhos é de ordens de grandeza e costuma ser a decisão mais impactante. Comparo com a alternativa mais simples ao roteamento: um único modelo com <code>effort</code> menor. Roteamento entre modelos só se paga acima de certo volume, pelo custo de implementar e manter, e exige medir a qualidade da classificação de dificuldade. Decido com custo por tarefa correta, não por preço por token.</p>
+</details>
+
+<details class="armadilha"><summary>12. O que muda para implantar um sistema de IA na UE?</summary>
+<p>Duas leis centrais. GDPR: base legal, minimização, DPA com provedores, transferências internacionais, retenção, direitos dos titulares, art. 22 para decisões automatizadas e DPIA quando há alto risco. AI Act: classificar o sistema pela finalidade (proibido, alto risco, transparência, mínimo) e cumprir as obrigações correspondentes, como informar que é IA e literacia em IA; alto risco exige gestão de risco, documentação, logs e supervisão humana. As datas e obrigações detalhadas mudam: confirmo sempre na fonte oficial.</p>
+</details>
+
+<details class="armadilha"><summary>13. Descreva uma decisão de arquitetura sua e uma alternativa que você rejeitou.</summary>
+<p>Estrutura: contexto com números, critérios, alternativas, decisão, consequência negativa, gatilho de revisão. Exemplo: escolhi workflow fixo como padrão para investigar quedas de KPI, rejeitando o agente autônomo, porque nos testes em 5 perguntas o workflow teve custo e variância menores com qualidade comparável; aceito que perguntas realmente abertas ficam limitadas; revisito se o agente superar o workflow por uma margem definida de antemão, com no máximo o dobro do custo. Está num ADR. (Use a sua própria decisão e os seus números.)</p>
+</details>
+
+<details class="armadilha"><summary>14. Como você tornaria um sistema com LLM tolerante a falhas do provedor?</summary>
+<p>Timeouts curtos e retries com backoff (o SDK já faz parte), fila para trabalho assíncrono com reprocessamento, e degradação graciosa: um modo sem geração (busca com trechos citados, ou um classificador clássico) em vez de inventar. Um segundo caminho (outra região ou plataforma com os mesmos modelos) só se o requisito de disponibilidade justificar, validado com o conjunto dourado antes de ligar. E o ensaio da troca, para saber quanto custaria de fato.</p>
+</details>
+
+<details class="armadilha"><summary>15. Você tem cinco anos em dados. Por que arquiteto de IA, e o que ainda precisa aprender?</summary>
+<p>Porque sistemas de IA em produção são, em grande parte, problemas de dados: modelagem semântica, qualidade, governança, custo e métricas, que são o meu chão. Posiciono-me como Data &amp; AI Architect. Sou honesto sobre o que falta: engenharia de software de produção (testes, CI, Postgres, observabilidade em escala), ML além do básico e, principalmente, experiência com sistemas em produção real, que é o que dá o título. Tenho um plano de 30, 60 e 90 dias para fechar essas lacunas e um projeto publicado, com números, para mostrar o ponto de partida.</p>
+</details>
+</section>
+
+<!-- ============ ENTREGA ============ -->
+<section class="secao" id="entrega">
+<h2>Entregável e critério de saída</h2>
+<p>O entregável é o projeto publicado e um plano para continuar. O critério de saída: um estranho consegue entender o que o projeto faz, ver os números e rodá-lo em poucos minutos, e você sabe qual é o seu próximo passo.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d14-f1" data-progress> O repositório está publicado, com README final (resultados medidos, como rodar, limitações) e tag <code>v1.0</code>, e <code>uv run pytest</code> passa num clone limpo.</label></li>
+  <li><label><input type="checkbox" id="d14-f2" data-progress> A verificação de segredos foi feita: <code>.env</code> fora do Git e nenhuma chave no histórico.</label></li>
+  <li><label><input type="checkbox" id="d14-f3" data-progress> O vídeo de até 3 minutos está gravado e linkado, com demonstração, um número medido e uma decisão.</label></li>
+  <li><label><input type="checkbox" id="d14-f4" data-progress> Os dois exercícios de system design foram feitos em voz alta, pontuados pela rubrica, e as três maiores lacunas estão anotadas.</label></li>
+  <li><label><input type="checkbox" id="d14-f5" data-progress> A retrospectiva está escrita, com a nota por fase do plano de 12 meses, as lacunas priorizadas e o plano de 30, 60 e 90 dias.</label></li>
+  <li><label><input type="checkbox" id="d14-f6" data-progress> O rascunho do post está pronto (ou publicado) e passou pelo checklist de revisão.</label></li>
+  <li><label><input type="checkbox" id="d14-f7" data-progress> Você respondeu em voz alta pelo menos 5 perguntas do banco de entrevista e registrou o que faltou.</label></li>
+</ul>
+<p><strong>Commit sugerido:</strong></p>
+<figure class="codigo"><pre><code class="language-bash">git add -A
+git commit -m "dia 14: README final, retrospectiva e system design"
+git tag v1.0
+git push --follow-tags</code></pre></figure>
+<h3>Diário do dia</h3>
+<textarea class="diario" id="d14-diario" rows="6" placeholder="Notas dos dois exercícios, as três maiores lacunas, o que fica para a próxima semana (5 linhas bastam)."></textarea>
+</section>
+
+<!-- ============ RECURSOS ============ -->
+<section class="secao" id="recursos">
+<h2>Recursos do dia</h2>
+<ul>
+  <li>Livros: <em>System Design Interview</em> (volume 1), Alex Xu, para treinar o formato; <em>AI Engineering</em>, Chip Huyen; <em>Designing Data-Intensive Applications</em>, Martin Kleppmann; <em>Fundamentals of Software Architecture</em>, Mark Richards e Neal Ford.</li>
+  <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Building effective agents</a>: padrões de workflow e de agente para ter na ponta da língua.</li>
+  <li><a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">Preços da API</a> (confira os valores atuais antes de estimar).</li>
+  <li><a href="https://platform.claude.com/docs/en/api/rate-limits" target="_blank" rel="noopener">Limites de taxa</a>, para conferir se o seu volume cabe.</li>
+  <li><a href="https://owasp.org/www-project-top-10-for-large-language-model-applications/" target="_blank" rel="noopener">OWASP Top 10 para aplicações com LLM</a> (confira a edição vigente) e <a href="https://c4model.com" target="_blank" rel="noopener">C4 model</a>, para as respostas de segurança e de diagramas.</li>
+  <li><a href="https://artificialintelligenceact.eu" target="_blank" rel="noopener">artificialintelligenceact.eu</a> e a <a href="https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai" target="_blank" rel="noopener">página da Comissão Europeia</a>: confirme datas e obrigações na fonte oficial.</li>
+  <li>Certificações: Pesquise nos sites oficiais: Google Cloud Professional Machine Learning Engineer; Google Cloud Professional Cloud Architect; Microsoft Azure AI Engineer Associate; AWS Certified Machine Learning Engineer, Associate. Confirme nomes, conteúdo e requisitos antes de estudar.</li>
+  <li>Pesquise no YouTube: <em>System Design Interview</em> com foco em IA e dados, e <em>Intro to Large Language Models</em>, Andrej Karpathy, para revisar fundamentos.</li>
+</ul>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,1132 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dia 13 · Arquitetura e governança</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="dia-13" data-dia="13" data-titulo="Arquitetura e governança" data-tema="Documentar decisões, medir risco e provar que o sistema se sustenta" data-data="Sáb 19/12" data-horas="5h30">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Dia 13 · Sáb 19/12 · 5h30</p>
+  <h1>Arquitetura e governança: o documento que defende o sistema</h1>
+  <p class="dia-tema">Documentar decisões, medir risco e provar que o sistema se sustenta.</p>
+</header>
+
+<!-- ============ OBJETIVO ============ -->
+<section class="secao" id="objetivo">
+<h2>Objetivo do dia</h2>
+<p>Hoje você quase não escreve Python. Você escreve o documento que explica por que o Assistente Analítico é como é, quanto custa, que risco carrega e como entra em produção sem surpresa. Um arquiteto é pago por decisões bem fundamentadas e pela capacidade de explicá-las a quem não escreveu o código: o diretor que aprova o orçamento, a pessoa de segurança que assina o risco, o DPO que pergunta onde estão os dados pessoais e o colega que vai herdar o sistema. O documento que você produz hoje é o seu artefato de portfólio mais próximo do trabalho real de um Data &amp; AI Architect, e ele só fica bom se usar os números que você mediu nos dias anteriores.</p>
+<h3>Ao fim do dia você...</h3>
+<ul class="ao-fim">
+  <li>✅ Escreve 5 ADRs em formato MADR enxuto, cada um com contexto, alternativas rejeitadas, consequências e um gatilho de revisão.</li>
+  <li>✅ Desenha o assistente em C4 níveis 1 a 3 e explica o que cada nível mostra e para quem.</li>
+  <li>✅ Calcula o custo mensal para 100, 1.000 e 10.000 perguntas por dia com uma fórmula executável (<code>scripts/estimar_custo.py</code>), não com um palpite.</li>
+  <li>✅ Classifica o sistema no EU AI Act e faz a triagem de DPIA do GDPR, com o raciocínio escrito passo a passo.</li>
+  <li>✅ Tem <code>docs/arquitetura/</code> completo e responde sem travar a "por que não fine-tuning?", "e se o provedor cair?" e "quanto custa com 10x mais usuários?".</li>
+</ul>
+<p><strong>Pré-requisitos:</strong> Dias 1 a 12 concluídos, ou ao menos: <code>config.py</code> com <code>PRECOS</code> (Dia 1), os resultados dos evals (Dia 4), o relatório de red teaming (Dia 10), os traces e <code>scripts/resumo_custos.py</code> (Dia 11) e a URL do deploy (Dia 12). Sem esses números o documento fica genérico.</p>
+<p><strong>Horas:</strong> 5h30. O plano de origem reserva 4h de prática para um dia de 6h; aqui a prática central fica em 2h30 porque os modelos de cada seção estão prontos na página. O polimento visual dos diagramas é extra.</p>
+</section>
+
+<!-- ============ AGENDA ============ -->
+<section class="secao" id="agenda">
+<h2>Agenda do dia</h2>
+<ol class="agenda">
+  <li><span class="hora">1h15</span><div><strong>Teoria I</strong><p>Atributos de qualidade, estilos arquiteturais, C4, ADRs e frameworks de nuvem (seções 1 a 5 da teoria).</p></div></li>
+  <li><span class="hora">45min</span><div><strong>Teoria II</strong><p>EU AI Act, GDPR aplicado a LLMs, NIST AI RMF e ISO/IEC 42001, build vs buy, TCO e como comunicar arquitetura (seções 6 a 10). Leia as fontes oficiais citadas em Recursos para os pontos marcados "confirme".</p></div></li>
+  <li><span class="hora">1h30</span><div><strong>Prática I: estrutura, requisitos, C4 e ADRs</strong><p>Crie <code>docs/arquitetura/</code>, escreva contexto e requisitos com números, os três diagramas C4 e os 5 ADRs.</p></div></li>
+  <li><span class="hora">1h</span><div><strong>Prática II: avaliação, ameaças, custo, risco e rollout</strong><p>Estratégia de eval, modelo de ameaças, tabela de custo com a fórmula, classificação no EU AI Act, triagem de DPIA e plano de rollout com portões.</p></div></li>
+  <li><span class="hora">45min</span><div><strong>Exercícios</strong><p>Quiz e dois ou três exercícios (comece pelo 2 e pelo de arquiteto). Os restantes ficam como extra.</p></div></li>
+  <li><span class="hora">15min</span><div><strong>Revisão e commit</strong><p>Releia o documento como um leitor cético, confira números e links, faça o commit.</p></div></li>
+</ol>
+</section>
+
+<!-- ============ TEORIA ============ -->
+<section class="secao" id="teoria">
+<h2>Teoria</h2>
+
+<h3>1. O que o arquiteto decide: atributos de qualidade e trade-offs</h3>
+<p>Arquitetura é o conjunto de decisões difíceis de reverter que determinam como o sistema atende a seus <strong>atributos de qualidade</strong> sob certas restrições. Requisitos funcionais dizem <em>o que</em> o sistema faz ("responde perguntas sobre vendas"). Atributos de qualidade, também chamados de requisitos não funcionais (<abbr class="termo" title="Non-Functional Requirements: latência, custo, segurança, disponibilidade e outros 'quão bem' do sistema">NFR</abbr>), dizem <em>quão bem</em> ("em até 25 s, por menos de US$ 0,05, sem vazar dados pessoais"). Dois sistemas com as mesmas funcionalidades podem ter arquiteturas completamente diferentes porque os atributos de qualidade pedidos são diferentes. É por isso que a primeira pergunta de um arquiteto nunca é "qual framework?", e sim "o que precisa ser verdade para este sistema ser considerado bom, e como vamos medir?".</p>
+<p>Num sistema de IA os atributos clássicos ganham formas próprias. A tabela traz os principais, com uma meta mensurável para o nosso projeto (os números são um ponto de partida, e você os troca pelos que mediu).</p>
+<table>
+<thead><tr><th>Atributo</th><th>Pergunta que ele responde</th><th>Como aparece em IA</th><th>Meta de exemplo</th></tr></thead>
+<tbody>
+<tr><td>Qualidade da resposta</td><td>A resposta está certa?</td><td>Acurácia de execução no golden dataset, taxa de alucinação, recusa correta</td><td>≥ 80% no split <code>teste</code></td></tr>
+<tr><td>Latência</td><td>Quanto o usuário espera?</td><td>Soma de chamadas ao LLM, ferramentas e BigQuery; TTFT em streaming</td><td>p95 ≤ 25 s</td></tr>
+<tr><td>Custo</td><td>Quanto custa cada resposta útil?</td><td>Tokens (entrada, saída, cache), bytes do BigQuery, hospedagem</td><td>mediana ≤ US$ 0,05 por pergunta</td></tr>
+<tr><td>Disponibilidade e resiliência</td><td>O que acontece quando algo cai?</td><td>Dependência de API externa, rate limit, timeout, degradação graciosa</td><td>99,5% ao mês (cerca de 3,6 h de indisponibilidade em 30 dias)</td></tr>
+<tr><td>Segurança</td><td>Quem consegue fazer o quê?</td><td>Prompt injection, excesso de privilégio das ferramentas, SQL destrutivo</td><td>0 dos 12 ataques da suíte de regressão tem sucesso</td></tr>
+<tr><td>Privacidade e conformidade</td><td>Dados pessoais estão protegidos?</td><td>PII em prompts, logs e índice vetorial; retenção; base legal</td><td>0 colunas sensíveis em respostas; traces com PII mascarada, retidos 30 dias</td></tr>
+<tr><td>Observabilidade</td><td>Dá para saber o que aconteceu?</td><td>Tracing por passo, custo por requisição, amostragem para revisão</td><td>100% das requisições com <code>trace_id</code></td></tr>
+<tr><td>Manutenibilidade e evolução</td><td>Dá para mudar sem quebrar?</td><td>Evals no CI, versões de prompt, troca de modelo</td><td>CI barra queda de acurácia maior que 3 pontos</td></tr>
+<tr><td>Portabilidade</td><td>Quanto custa trocar de provedor?</td><td>Acoplamento ao formato de API, embeddings, plataforma</td><td>trocar de provedor em ≤ 1 dia de trabalho, com evals rerodados</td></tr>
+<tr><td>Auditabilidade e explicabilidade</td><td>Dá para justificar uma resposta?</td><td>SQL e fontes devolvidos, logs imutáveis, versões registradas</td><td>toda resposta traz SQL e passos</td></tr>
+</tbody>
+</table>
+<p>Uma exigência só é útil se for um <strong>cenário de qualidade</strong> testável, com seis partes: fonte do estímulo, estímulo, artefato, ambiente, resposta e medida. Exemplo: <em>"Um analista (fonte) faz uma pergunta de ranking (estímulo) à API (artefato) em horário comercial com 10 usuários simultâneos (ambiente); o sistema devolve a tabela e o SQL (resposta) com p95 de latência ≤ 25 s e custo mediano ≤ US$ 0,05 (medida)"</em>. "O sistema deve ser rápido" não é requisito, é desejo.</p>
+<p>O trabalho de arquitetura está nos <strong>trade-offs</strong>, porque os atributos competem. Qualidade, custo e latência formam um triângulo: um modelo grande com <code>effort</code> alto responde melhor, mais devagar e mais caro; um modelo pequeno é rápido e barato, mas erra mais em perguntas difíceis; prompt caching reduz custo e latência, mas exige prefixo estável; guardrails aumentam segurança e adicionam latência e falsos positivos. Não existe a opção que vence em tudo. Existe a opção que atende às metas que importam para este contexto, com o custo de cada abdicação escrito.</p>
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p>Você já fez isso sem chamar de arquitetura. "O painel precisa atualizar a cada 15 minutos" é um NFR de frescor. Modelo estrela contra tabela larga única é um trade-off entre manutenção e velocidade de leitura. Um SLA de ETL é um cenário de qualidade. A diferença hoje é só escrever isso para um sistema cujo componente central (o LLM) é probabilístico e cobra por uso.</p></aside>
+
+<h3>2. Estilos arquiteturais: monolito, microsserviços, eventos e serverless</h3>
+<p>Um estilo é um padrão de organização com vantagens e custos conhecidos. A escolha deve vir dos atributos de qualidade e do tamanho do time, não da moda. Em sistemas de IA o fator dominante costuma ser que <strong>a latência é decidida pelo LLM</strong> (segundos), então micro-otimizações de rede entre serviços raramente importam, enquanto simplicidade operacional importa muito.</p>
+<table>
+<thead><tr><th>Estilo</th><th>Quando faz sentido</th><th>Custo escondido</th><th>No nosso projeto</th></tr></thead>
+<tbody>
+<tr><td>Monolito modular</td><td>Time pequeno, domínio ainda mudando, um deploy simples</td><td>Fronteiras entre módulos dependem de disciplina; escala tudo junto</td><td>API, agente, RAG e segurança num único pacote <code>assistente</code>, em um contêiner</td></tr>
+<tr><td>Microsserviços</td><td>Times independentes, escalas e riscos muito diferentes, deploys frequentes e isolados</td><td>Rede, tracing distribuído, versionamento de contratos, mais infraestrutura</td><td>Não usar. Se algo for separado, será o servidor MCP, por isolamento de credenciais</td></tr>
+<tr><td>Orientado a eventos e filas</td><td>Trabalho assíncrono, picos, desacoplar produtor e consumidor, reprocessamento</td><td>Ordem, mensagens duplicadas, depuração mais difícil</td><td>Ingestão de documentos e evals em lote (Batch API)</td></tr>
+<tr><td>Serverless (Cloud Run, Functions)</td><td>Carga irregular, escala a zero, pouca operação</td><td>Cold start, limites de timeout, custo alto se a carga for alta e constante</td><td>API no Cloud Run (Dia 12)</td></tr>
+</tbody>
+</table>
+<p>A escolha prática para o projeto é o <strong>monolito modular com portas bem definidas</strong>. Três módulos funcionam como "portas" que isolam o mundo externo do resto: <code>llm.py</code> (único contato com o provedor), <code>ferramentas.py</code> (registro agnóstico de ferramentas, servido ao agente e ao MCP) e <code>bq.py</code> (único contato com o warehouse). Isso é a ideia da arquitetura hexagonal (portas e adaptadores) em versão enxuta: o núcleo conhece contratos, não fornecedores. É também a sua principal defesa contra lock-in, assunto da seção 9.</p>
+<p>Quando dividir? Quando uma parte tiver perfil de escala diferente (ingestão em lote de milhares de documentos contra API de baixo volume), quando times diferentes precisarem implantar de forma independente, ou quando houver razão de segurança para isolar credenciais (uma ferramenta com acesso a dados sensíveis num serviço separado, com identidade própria). Dividir antes disso troca um problema de organização de código, barato, por um problema de operação distribuída, caro.</p>
+<aside class="callout aviso"><strong class="callout-titulo">Microsserviços não são um upgrade</strong>
+<p>Para uma pessoa e um domínio ainda em descoberta, microsserviços multiplicam o trabalho (deploys, contratos, observabilidade entre serviços) sem entregar nenhum atributo de qualidade que o projeto precise. Registre isso num ADR se alguém propuser.</p></aside>
+
+<h3>3. Documentar com C4: quatro níveis, três que importam</h3>
+<p>O <a href="https://c4model.com" target="_blank" rel="noopener">modelo C4</a> (Simon Brown) descreve software em quatro níveis de zoom, cada um para um público. A ideia é a de um mapa: você não usa a mesma escala para ir de um país a outro e para achar uma rua.</p>
+<pre class="diagrama">Nível 1  Contexto       Pessoas e sistemas ao redor de UMA caixa (o seu sistema)
+   │  zoom
+   ▼
+Nível 2  Contêineres    Dentro da caixa: aplicações, jobs e armazenamentos
+   │  zoom
+   ▼
+Nível 3  Componentes    Dentro de UM contêiner: módulos e responsabilidades
+   │  zoom
+   ▼
+Nível 4  Código         Classes e funções (gerado do código, raramente desenhado)</pre>
+<table>
+<thead><tr><th>Nível</th><th>Mostra</th><th>Público</th><th>No projeto</th></tr></thead>
+<tbody>
+<tr><td>1. Contexto</td><td>O sistema como uma caixa, as pessoas que o usam e os sistemas externos com que fala</td><td>Diretoria, negócio, segurança, DPO</td><td>Analista, cliente MCP, provedor de LLM, BigQuery, CI</td></tr>
+<tr><td>2. Contêineres</td><td>Unidades que rodam ou guardam dados (não confundir com contêiner Docker, embora costume coincidir)</td><td>Time técnico, segurança, operação</td><td>API, servidor MCP, job de evals, índice vetorial, traces</td></tr>
+<tr><td>3. Componentes</td><td>Módulos dentro de um contêiner, com responsabilidade e dependências</td><td>Desenvolvedores</td><td><code>agente_sql</code>, <code>ferramentas</code>, <code>llm</code>, <code>bq</code>, <code>rag</code>...</td></tr>
+<tr><td>4. Código</td><td>Classes, funções, esquemas</td><td>Quem mexe no módulo</td><td>O próprio repositório; pule este nível</td></tr>
+</tbody>
+</table>
+<p>Regras que fazem um diagrama C4 prestar: cada caixa tem <strong>nome, tipo, tecnologia e uma frase de responsabilidade</strong>; cada seta tem <strong>um verbo e o protocolo</strong> ("consulta, HTTPS"), porque seta sem rótulo é decoração; o diagrama tem título e legenda; e um diagrama mostra <strong>um nível só</strong>. Os erros comuns são a caixa "Backend" que esconde tudo, misturar níveis (um usuário ao lado de uma função), desenhar tudo num diagrama gigante e deixar o diagrama envelhecer. Mantenha os diagramas no repositório, de preferência como código (Mermaid, Structurizr, PlantUML), para que mudem junto com o sistema no mesmo pull request. Além dos três níveis, três diagramas complementares valem a pena: um <strong>dinâmico</strong> (a sequência de uma pergunta de ponta a ponta), um de <strong>implantação</strong> (o que roda em qual região e conta de serviço) e um de <strong>fronteiras de confiança</strong> (onde dados cruzam de uma zona de confiança para outra), que alimenta o modelo de ameaças.</p>
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p>O nível 1 é o diagrama de contexto de um projeto de BI: fontes, o warehouse, os dashboards e quem os usa. O nível 2 é o desenho dos pipelines, do warehouse e da camada semântica. O nível 3 é o conjunto de modelos dentro de um pipeline. Se você já desenhou um fluxo de dados para um gestor, você já sabe escolher o nível certo para a plateia.</p></aside>
+
+<h3>4. ADRs: registrar o porquê, não só o quê</h3>
+<p>Um <a href="https://adr.github.io" target="_blank" rel="noopener">ADR (Architecture Decision Record)</a> é um documento curto que registra <strong>uma</strong> decisão arquitetural significativa, o contexto em que foi tomada, as alternativas e as consequências. O formato nasceu num texto de Michael Nygard (2011) e hoje o template mais usado é o <abbr class="termo" title="Markdown Architectural Decision Records: template de ADR em Markdown, com versões completa e enxuta">MADR</abbr>. O problema que ele resolve é conhecido: seis meses depois ninguém lembra por que o banco vetorial é aquele, e a decisão é refeita ou desfeita por quem não sabia dos motivos. O código mostra <em>o que</em> foi feito. Só um ADR guarda <em>por quê</em>.</p>
+<p><strong>Quando escrever:</strong> decisão cara de reverter, com alternativas reais, que alguém vai questionar. Provedor e modelo, RAG ou fine-tuning, workflow ou agente, banco vetorial e hospedagem são exemplos clássicos. <strong>Quando não escrever:</strong> escolhas triviais e reversíveis em minutos (nome de variável, versão de biblioteca de utilidade).</p>
+<p>O MADR enxuto tem: título no imperativo, status (proposto, aceito, rejeitado, substituído por ADR-NNNN), data e decisores, <strong>contexto e problema</strong>, critérios de decisão, <strong>opções consideradas</strong>, <strong>decisão</strong> com justificativa ligada aos critérios, <strong>consequências</strong> (boas, ruins e riscos) e, uma extensão que recomendo, <strong>como validar e quando rever</strong>: a métrica que confirma a decisão e o gatilho que a reabre. As regras de uso são simples. Um ADR registra uma decisão. ADRs são numerados e <strong>imutáveis</strong>: se a decisão muda, você escreve um novo ADR que substitui o antigo e marca o antigo como "substituído por", preservando o histórico. Eles vivem no repositório, em <code>docs/arquitetura/adr/</code>, e são citados nos pull requests. E são escritos antes ou durante a mudança, não depois, quando viram justificativa de fato consumado.</p>
+<p>Os antipadrões mais comuns: ADR sem alternativas (ou com alternativas "espantalho" criadas para perder), justificativas como "é o padrão do mercado" ou "todo mundo usa", ADR que descreve a tecnologia em vez da decisão, falta de números e falta de consequências negativas. Se o seu ADR só tem lado bom, ele está incompleto: toda decisão tem um custo, e o leitor desconfia de quem não o declara.</p>
+<p>Os cinco ADRs do projeto, que você escreve hoje: (1) provedor e modelos, (2) RAG em vez de fine-tuning, (3) workflow ou agente, (4) banco vetorial, (5) hospedagem.</p>
+
+<h3>5. Frameworks de nuvem como checklist de revisão</h3>
+<p>Os grandes provedores publicam frameworks de boas práticas organizados em "pilares": <a href="https://cloud.google.com/architecture/framework" target="_blank" rel="noopener">Google Cloud Architecture Framework</a> (a página também usa o nome Well-Architected Framework; confirme o nome atual, pois o nome e o número de pilares mudam entre versões), AWS Well-Architected (que tem uma <em>Generative AI Lens</em> específica) e Azure Well-Architected Framework (com orientações para cargas de trabalho de IA). Os três convergem em ideias parecidas e as três têm material dedicado a IA e ML. Você não precisa decorar nenhum. Use-os como <strong>checklist de revisão</strong>: passe o seu desenho por cada pilar e escreva uma linha com o principal risco e a mitigação.</p>
+<table>
+<thead><tr><th>Pilar (comum aos três)</th><th>Pergunta de revisão para o assistente</th><th>Evidência no projeto</th></tr></thead>
+<tbody>
+<tr><td>Excelência operacional</td><td>Dá para operar e diagnosticar às 3h da manhã?</td><td>Traces, runbook, CI com portão, rollback de revisão (Dias 11 e 12)</td></tr>
+<tr><td>Segurança, privacidade e conformidade</td><td>Quem acessa o quê, com qual privilégio?</td><td><code>seguranca.py</code>, conta de serviço somente leitura, Secret Manager, IAM invoker</td></tr>
+<tr><td>Confiabilidade</td><td>O que acontece quando o LLM ou o BigQuery falham?</td><td>Timeouts, <code>max_retries</code> do SDK, erro 503 claro, <code>MAX_ITERACOES_AGENTE</code></td></tr>
+<tr><td>Custo</td><td>Sabemos o custo por tarefa e existe um teto?</td><td><code>estimar_custo.py</code>, <code>ORCAMENTO_USD_POR_PERGUNTA</code>, <code>--max-instances</code>, alerta de orçamento</td></tr>
+<tr><td>Desempenho</td><td>Onde está a latência e como medimos?</td><td>p50 e p95 nos traces, roteamento de modelos, prompt caching</td></tr>
+<tr><td>Sustentabilidade (quando houver)</td><td>Estamos gastando computação à toa?</td><td>Modelo pequeno quando basta, Batch API, escala a zero</td></tr>
+<tr><td>Perspectiva de IA e ML</td><td>Qualidade dos dados e do modelo é medida de forma contínua?</td><td>Golden dataset, evals no CI, avaliação de recuperação, revisão por amostragem</td></tr>
+</tbody>
+</table>
+
+<h3>6. EU AI Act: classificar antes de construir</h3>
+<p>O Regulamento (UE) 2024/1689, conhecido como <strong>EU AI Act</strong>, é a primeira lei horizontal de IA da União Europeia e importa para quem quer trabalhar na UE ou atender clientes europeus. Seu princípio é <strong>baseado em risco</strong>: quanto maior o potencial de dano de um uso, mais obrigações. Ele regula <em>usos</em> de sistemas de IA, não "tecnologias": o mesmo modelo de linguagem pode estar num sistema de risco mínimo e noutro de alto risco, dependendo da finalidade. As fontes para consulta são a <a href="https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai" target="_blank" rel="noopener">página da Comissão Europeia sobre o marco regulatório de IA</a> e o <a href="https://artificialintelligenceact.eu" target="_blank" rel="noopener">artificialintelligenceact.eu</a>, que traz o texto e resumos navegáveis.</p>
+<table>
+<thead><tr><th>Nível</th><th>O que é</th><th>Exemplos</th><th>Consequência</th></tr></thead>
+<tbody>
+<tr><td>Risco inaceitável (art. 5)</td><td>Práticas proibidas</td><td>Pontuação social; manipulação que cause dano; exploração de vulnerabilidades; reconhecimento de emoções no trabalho e na escola (com exceções); raspagem não direcionada de imagens faciais</td><td>Proibido colocar no mercado ou usar na UE</td></tr>
+<tr><td>Alto risco (art. 6, Anexos I e III)</td><td>Usos em áreas sensíveis listadas, e componentes de segurança de produtos regulados</td><td>Anexo III: biometria, infraestrutura crítica, educação, <strong>emprego e gestão de trabalhadores</strong> (recrutamento, seleção, promoção, rescisão, alocação de tarefas, monitoramento e avaliação), acesso a serviços essenciais (<strong>crédito</strong>, seguros), aplicação da lei, migração, justiça e processos democráticos</td><td>Gestão de risco, governança de dados, documentação técnica, registro de logs, supervisão humana, acurácia, robustez e cibersegurança, avaliação de conformidade e registro</td></tr>
+<tr><td>Transparência (art. 50)</td><td>Sistemas que interagem com pessoas ou geram conteúdo sintético</td><td>Chatbots, conteúdo gerado por IA, deepfakes</td><td>Informar que a pessoa interage com IA; marcar ou rotular certos conteúdos gerados</td></tr>
+<tr><td>Risco mínimo</td><td>Todo o resto</td><td>Filtros de spam, assistentes de código internos</td><td>Sem obrigações específicas; códigos de conduta voluntários</td></tr>
+</tbody>
+</table>
+<p>Duas obrigações atravessam os níveis. A primeira é a <strong>literacia em IA</strong> (art. 4): organizações que desenvolvem ou usam sistemas de IA devem tomar medidas para que as pessoas que os operam tenham um nível suficiente de entendimento. A segunda são os <strong>papéis</strong>: o <em>provider</em> (provedor) desenvolve o sistema e o coloca no mercado ou em serviço sob seu nome, o <em>deployer</em> (implantador) o usa sob sua autoridade. Quem integra uma API de LLM num produto próprio costuma ser provider do <em>sistema de IA</em> e deployer ao mesmo tempo, e pode virar provider de um sistema de alto risco se mudar a finalidade de um sistema existente para um uso listado.</p>
+<p>Os <strong>modelos de uso geral (GPAI)</strong>, como os modelos de linguagem grandes, têm um capítulo próprio: o <em>provedor do modelo</em> deve manter documentação técnica, fornecer informação a quem integra o modelo, ter uma política de direitos autorais e publicar um resumo do conteúdo de treinamento, com obrigações adicionais para modelos com risco sistêmico. Ao usar um modelo por API você normalmente é integrador a jusante: as obrigações do art. 53 e seguintes são do provedor do modelo, mas as do <em>seu</em> sistema continuam suas. Se você fizer alterações profundas no modelo (fine-tuning substancial) ou o lançar sob seu nome, reavalie o seu papel. Confirme as orientações atuais da Comissão sobre GPAI e o código de práticas associado.</p>
+<aside class="callout aviso"><strong class="callout-titulo">⚠️ Datas e obrigações: confirme na fonte oficial</strong>
+<p>O regulamento prevê aplicação em <strong>fases</strong>. Pelo calendário do texto original: proibições e literacia em IA começaram a valer em 2025, as obrigações para GPAI e a governança em seguida em 2025, a maior parte das demais regras (incluindo os usos de alto risco do Anexo III e a transparência do art. 50) estavam previstas para 2026, e o alto risco ligado a produtos regulados do Anexo I para 2027. Houve também <strong>propostas de simplificação e de adiamento</strong> de parte das obrigações de alto risco. Hoje é dezembro de 2026: eu não consigo garantir quais dessas propostas foram adotadas nem as datas vigentes. Antes de escrever uma data no seu documento, abra a página da Comissão e o texto consolidado, registre a data da consulta e marque como "a confirmar" o que ainda estiver em mudança. Penalidades também são escalonadas (as maiores para práticas proibidas) e seus valores estão no próprio regulamento: cite-os a partir dele, não de memória.</p></aside>
+<p>Na prática, classificar é uma sequência de perguntas, e o resultado depende da <strong>finalidade pretendida</strong>, não da tecnologia. Você a executa na seção de exemplos. A regra de ouro: <strong>reclassifique sempre que a finalidade mudar</strong>. O nosso assistente, que responde perguntas sobre vendas, não é alto risco. Se alguém decidir usá-lo para ranquear vendedores por desempenho e embasar promoções, ele passa a tocar no Anexo III (emprego e gestão de trabalhadores), e tudo muda.</p>
+
+<h3>7. GDPR aplicado a sistemas com LLM</h3>
+<p>O <a href="https://gdpr.eu" target="_blank" rel="noopener">GDPR</a> (Regulamento (UE) 2016/679) se aplica sempre que houver dados pessoais de pessoas na UE, e em sistemas com LLM os dados pessoais aparecem em lugares fáceis de esquecer: o <strong>prompt</strong>, o <strong>resultado de uma ferramenta</strong> (uma linha de <code>users</code> com e-mail), o <strong>índice vetorial</strong> (um trecho de documento com nome), os <strong>logs e traces</strong>, o <strong>golden dataset</strong> e o cache. Dado pseudonimizado continua sendo dado pessoal. Em cada país da UE há uma autoridade de proteção de dados (por exemplo, a DPC na Irlanda e a CNIL na França).</p>
+<p>Os princípios do <strong>art. 5</strong> viram decisões técnicas concretas:</p>
+<table>
+<thead><tr><th>Princípio (art. 5)</th><th>Decisão técnica no assistente</th></tr></thead>
+<tbody>
+<tr><td>Licitude, lealdade e transparência</td><td>Base legal definida (art. 6), aviso ao usuário de que fala com IA e de como os dados são usados</td></tr>
+<tr><td>Limitação de finalidade</td><td>Não reaproveitar logs de uso para outra finalidade (por exemplo, treinar algo) sem nova análise</td></tr>
+<tr><td>Minimização de dados</td><td><code>validar_colunas_sql</code> bloqueia colunas sensíveis; <code>mascarar_pii</code> antes de traces e de enviar ao LLM quando o dado não é necessário</td></tr>
+<tr><td>Exatidão</td><td>Citações e SQL visíveis, canal para o usuário reportar erro, correção na fonte</td></tr>
+<tr><td>Limitação da conservação</td><td>Retenção definida para <code>logs/traces.jsonl</code> (exemplo: 30 dias) e rotina de expurgo</td></tr>
+<tr><td>Integridade e confidencialidade</td><td>Menor privilégio, IAM, Secret Manager, criptografia em trânsito e em repouso</td></tr>
+<tr><td>Responsabilização (art. 5, n. 2)</td><td>Este documento, os ADRs, o registro de atividades de tratamento (art. 30) e a DPIA quando exigida</td></tr>
+</tbody>
+</table>
+<p><strong>Art. 22 (decisões automatizadas).</strong> A pessoa tem direito de não ficar sujeita a uma decisão baseada <em>exclusivamente</em> em tratamento automatizado que produza efeitos jurídicos ou a afete de forma semelhante, com exceções e salvaguardas, entre elas intervenção humana significativa. Um assistente que informa e deixa a decisão com um humano está fora do alvo; um sistema que aprova crédito, filtra candidatos ou desliga acessos sozinho está dentro. "Humano no circuito" só conta se o humano puder de fato discordar, com informação e tempo para isso, e não apenas clicar em "ok".</p>
+<p><strong>DPIA (art. 35).</strong> A avaliação de impacto sobre a proteção de dados é exigida quando o tratamento é <em>provavelmente de alto risco</em> para direitos e liberdades. Os critérios orientadores do comitê europeu (EDPB, herdados do antigo WP29) são nove: avaliação ou pontuação de pessoas; decisão automatizada com efeito jurídico; monitoramento sistemático; dados sensíveis; larga escala; combinação de conjuntos de dados; titulares vulneráveis (empregados contam); uso inovador de tecnologia; e tratamento que impede o exercício de direitos ou o acesso a um serviço. Regra de bolso: <strong>dois ou mais critérios</strong> indicam que uma DPIA provavelmente é necessária. O conteúdo mínimo é descrição do tratamento, necessidade e proporcionalidade, riscos aos titulares e medidas. Se o risco residual continuar alto, o art. 36 prevê consulta prévia à autoridade. Confirme as listas da autoridade nacional.</p>
+<p><strong>Operador e DPA (art. 28).</strong> O provedor de LLM e a nuvem normalmente atuam como <em>operadores</em> (processors): você precisa de um contrato de tratamento de dados (<abbr class="termo" title="Data Processing Agreement: contrato exigido pelo art. 28 entre controlador e operador">DPA</abbr>) com instruções documentadas, lista de subprocessadores e medidas de segurança. Verifique, nos termos comerciais vigentes, a política de retenção, o uso (ou não) dos dados para treinar modelos e as opções de retenção zero. Não presuma: leia.</p>
+<p><strong>Transferências internacionais (capítulo V, arts. 44 a 49).</strong> Se o dado pessoal sai do Espaço Econômico Europeu, é preciso um mecanismo: decisão de adequação, cláusulas contratuais padrão (<abbr class="termo" title="Standard Contractual Clauses: cláusulas aprovadas pela Comissão para transferências para fora do EEE">SCCs</abbr>) ou equivalente, mais avaliação do contexto. Confirme com o provedor onde o processamento acontece, quais mecanismos ele oferece e o estado atual dos arranjos transatlânticos, que já foram contestados judicialmente. Escolher região da UE para os seus próprios dados ajuda, mas não encerra a questão se o provedor do modelo processar em outro lugar.</p>
+<p><strong>Direitos dos titulares (arts. 15 a 22).</strong> Acesso, retificação, apagamento (art. 17), portabilidade e oposição. O desafio técnico é saber <em>onde</em> um dado pessoal foi parar: logs, índice vetorial, golden dataset, backups. Projetar para isso significa guardar o mínimo, usar identificadores que permitam localizar e apagar, ter retenção com expurgo automático e <strong>não colocar dados pessoais reais no golden dataset</strong>. Também são relevantes a segurança do tratamento (art. 32), a notificação de violação à autoridade em até 72 horas quando houver risco (art. 33), a proteção de dados desde a concepção (art. 25) e a figura do DPO (art. 37).</p>
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p>Você já lida com isto em dashboards: segurança por linha, mascaramento de colunas, perfis de acesso por área. A novidade é que o LLM é um <em>novo consumidor</em> dos dados, que lê texto livre e pode ser induzido a repetir o que viu. Trate-o como um usuário sem confiança com acesso por ferramenta, e aplique ao assistente as mesmas travas que você aplicaria a um perfil de analista externo.</p></aside>
+
+<h3>8. NIST AI RMF e ISO/IEC 42001 em nível conceitual</h3>
+<p>Dois documentos aparecem em vagas de governança de IA e convém reconhecê-los. O <a href="https://www.nist.gov/itl/ai-risk-management-framework" target="_blank" rel="noopener">NIST AI Risk Management Framework</a> (versão 1.0 de 2023; há também um perfil para IA generativa, confirme o título e a versão) é um guia <strong>voluntário</strong> que organiza a gestão de risco de IA em quatro funções: <strong>Govern</strong> (cultura, papéis, políticas), <strong>Map</strong> (contexto e riscos do uso), <strong>Measure</strong> (métricas e testes) e <strong>Manage</strong> (priorizar e tratar riscos). A <strong>ISO/IEC 42001</strong> (2023) é uma norma <strong>certificável</strong> de sistema de gestão de IA, no estilo da ISO 27001: processos, responsabilidades, melhoria contínua. Ela certifica a <em>organização e seu processo</em>, não a qualidade de um modelo específico.</p>
+<table>
+<thead><tr><th>Referência</th><th>Natureza</th><th>Para que serve</th><th>Uso no projeto</th></tr></thead>
+<tbody>
+<tr><td>EU AI Act</td><td>Lei, obrigatória na UE</td><td>Define o que pode, o que exige prova e o que é proibido</td><td>Classificação de risco e obrigações de transparência</td></tr>
+<tr><td>GDPR</td><td>Lei, obrigatória na UE</td><td>Protege dados pessoais em qualquer tratamento</td><td>Princípios, DPIA, DPA, retenção</td></tr>
+<tr><td>NIST AI RMF</td><td>Guia voluntário</td><td>Linguagem comum para identificar e tratar risco</td><td>Estruturar o modelo de ameaças e as métricas (Map, Measure, Manage)</td></tr>
+<tr><td>ISO/IEC 42001</td><td>Norma certificável</td><td>Mostrar a clientes e auditores que existe um processo de gestão</td><td>Conceito; relevante quando a organização inteira adota IA</td></tr>
+</tbody>
+</table>
+<p>A relação é complementar: a lei diz o que é obrigatório, o NIST dá um vocabulário para gerir risco e a ISO 42001 dá uma forma de provar que o processo existe. Normas harmonizadas europeias podem, quando publicadas e referenciadas, dar presunção de conformidade com partes do AI Act; confirme o estágio atual.</p>
+
+<h3>9. Build vs buy, TCO e lock-in</h3>
+<p>Para cada camada, a pergunta é "construo ou compro?". A regra que funciona: <strong>construa o que é diferencial e barato de manter, compre commodity, e nunca construa o que você não consegue manter nem avaliar</strong>.</p>
+<table>
+<thead><tr><th>Camada</th><th>Construir ou comprar</th><th>Raciocínio</th></tr></thead>
+<tbody>
+<tr><td>Modelo de linguagem</td><td>Comprar (API)</td><td>Treinar um modelo competitivo não é diferencial para este caso e custa ordens de grandeza a mais</td></tr>
+<tr><td>Embeddings</td><td>Local ou API; troque se medir ganho</td><td>Trocar de modelo de embedding exige reindexar tudo: custo de saída real</td></tr>
+<tr><td>Banco vetorial</td><td>Construir pequeno (numpy), depois comprar gerenciado</td><td>Para centenas ou poucos milhares de chunks, uma matriz numpy basta (ADR-0004)</td></tr>
+<tr><td>Orquestração do agente</td><td>Construir o loop, avaliar frameworks depois</td><td>O loop é curto e você entende cada passo; framework vale quando o fluxo ficar complexo</td></tr>
+<tr><td>Observabilidade</td><td>Construir mínimo, comprar quando o volume pedir</td><td>JSONL próprio basta no começo; Langfuse quando precisar de UI e análise</td></tr>
+<tr><td>Guardrails de segurança</td><td>Construir o que é específico do domínio (SQL, colunas), comprar o genérico</td><td>Regras do seu schema só você conhece</td></tr>
+<tr><td>Golden dataset e evals</td><td><strong>Sempre construir</strong></td><td>É o seu conhecimento do negócio codificado; ninguém pode fazer por você e é o que dá poder de negociação diante de fornecedores</td></tr>
+</tbody>
+</table>
+<p>O <abbr class="termo" title="Total Cost of Ownership: custo total de construir, operar, manter e eventualmente sair de uma solução">TCO</abbr> inclui muito mais do que a fatura da API: <em>TCO(12 meses) = construção (horas × custo/hora) + operação variável (tokens, consultas) + operação fixa (hospedagem, licenças, observabilidade) + manutenção (evals, prompts, atualização de modelos e bibliotecas) + risco (probabilidade × impacto de incidentes e multas) + custo de saída</em>. Dois fatos práticos: em volume baixo as <strong>pessoas</strong> dominam o TCO (algumas horas de manutenção por mês custam mais do que os tokens), e em volume alto os <strong>tokens</strong> dominam; e o custo de manutenção é frequentemente subestimado (como hipótese de partida, reserve uma fração do esforço de construção por ano e meça).</p>
+<p><strong>Lock-in</strong> existe em camadas, e cada uma tem um custo de saída diferente:</p>
+<table>
+<thead><tr><th>Camada</th><th>Fonte do acoplamento</th><th>Mitigação</th><th>Custo de saída</th></tr></thead>
+<tbody>
+<tr><td>Modelo e API</td><td>Formato de mensagens, de tools e recursos exclusivos</td><td>Isolar tudo em <code>llm.py</code>; evals próprios para re-medir</td><td>Baixo a médio: trocar o adaptador, re-medir, re-ajustar prompts</td></tr>
+<tr><td>Embeddings e índice</td><td>Modelo de embedding define o espaço vetorial</td><td>Guardar o texto dos chunks e o script de indexação; embedding local</td><td>Médio: reindexar tudo</td></tr>
+<tr><td>Ferramentas</td><td>Definições presas a um SDK</td><td>Registro próprio e MCP (padrão aberto)</td><td>Baixo</td></tr>
+<tr><td>Dados</td><td>Formatos e serviços proprietários</td><td>Formatos abertos, exportação periódica</td><td>Variável; costuma ser o maior</td></tr>
+<tr><td>Infraestrutura</td><td>Serviços gerenciados específicos</td><td>Contêiner (portável), infraestrutura como código</td><td>Médio</td></tr>
+</tbody>
+</table>
+<p>Cuidado com o remédio pior que a doença: <strong>uma camada genérica "multi-provedor" construída antes de precisar</strong> tem custo real (código, bugs, o mínimo denominador comum das APIs) para um benefício hipotético. A medida mais barata é uma <em>porta única</em> mais evals próprios, e então <strong>ensaiar a troca</strong>: quanto tempo leva para rodar o golden dataset com outro provedor? A resposta a essa pergunta é o seu verdadeiro nível de lock-in.</p>
+
+<h3>10. Comunicar arquitetura: o documento é um produto</h3>
+<p>O melhor desenho perde se ninguém o entender. Trate o documento como um produto com <strong>quatro audiências</strong>: a diretoria quer uma página (qual decisão, por quê, quanto custa, que risco, o que precisamos aprovar); segurança e o DPO querem fronteiras de confiança, fluxo de dados, base legal e DPIA; o time técnico quer C4, ADRs e runbook; um auditor quer rastreabilidade (quem decidiu o quê, quando, com que evidência). Uma só versão raramente serve às quatro, mas elas podem compartilhar as mesmas fontes: um resumo executivo em uma página, e o resto como anexos linkados.</p>
+<p>Um resumo executivo bom segue a <strong>pirâmide invertida</strong>: a decisão ou o pedido primeiro, depois a razão, as alternativas descartadas, o custo, o risco principal e os próximos passos. Regras práticas: todo número vem com sua <strong>premissa</strong> ("US$ 0,03 por pergunta, assumindo 16.000 tokens de entrada com cache"); incerteza aparece explícita ("a confirmar no piloto"); "não sei, vou medir" é uma resposta profissional; o documento é versionado no repositório e datado; e antes de circular, um colega cético o lê e anota onde travou. As perguntas difíceis que você deve esperar são sempre as mesmas: por que não fine-tuning? E se o provedor cair? Quanto custa com 10x mais usuários? Quem responde se a resposta estiver errada? Onde ficam os dados pessoais? Prepare uma resposta curta e com número para cada uma.</p>
+<aside class="callout dica"><strong class="callout-titulo">Dica</strong>
+<p>Escreva primeiro o resumo executivo (10 linhas) e só depois o resto. Se você não consegue resumir a decisão e o seu custo em 10 linhas, ainda não decidiu.</p></aside>
+</section>
+
+<!-- ============ EXEMPLOS ============ -->
+<section class="secao" id="exemplos">
+<h2>Exemplos comentados: o documento de arquitetura preenchido</h2>
+<p>A seguir está o documento de arquitetura do projeto, peça por peça, com valores de exemplo. <strong>Tudo que for número de resultado (acurácia, latência, tokens) é ilustrativo: substitua pelos números que você mediu.</strong> Os trechos em Markdown são feitos para serem copiados para <code>docs/arquitetura/</code>.</p>
+<pre class="diagrama">docs/arquitetura/
+├── arquitetura.md              # documento principal (seções 1 a 12 abaixo)
+└── adr/
+    ├── 0000-modelo.md          # template MADR enxuto
+    ├── 0001-provedor-e-modelos.md
+    ├── 0002-rag-em-vez-de-fine-tuning.md
+    ├── 0003-workflow-ou-agente.md
+    ├── 0004-banco-vetorial.md
+    └── 0005-hospedagem-cloud-run.md
+scripts/estimar_custo.py        # a fórmula de custo, executável</pre>
+
+<h3>1. Template de ADR (MADR enxuto)</h3>
+<figure class="codigo" data-arquivo="docs/arquitetura/adr/0000-modelo.md"><pre><code class="language-markdown"># ADR-NNNN: Título no imperativo (ex.: "Usar Cloud Run para hospedar a API")
+
+- **Status:** proposto | aceito | rejeitado | substituído por ADR-NNNN
+- **Data:** AAAA-MM-DD
+- **Decisores:** nomes ou papéis
+
+## Contexto e problema
+Que situação força esta decisão? Restrições, requisitos (com números) e forças em tensão.
+
+## Critérios de decisão
+Lista curta, em ordem de peso (ex.: acurácia no golden set, custo por pergunta, residência de dados).
+
+## Opções consideradas
+1. Opção A
+2. Opção B
+3. Opção C
+
+## Decisão
+Escolhemos a opção X porque ... (ligue a justificativa aos critérios).
+
+## Consequências
+- Bom: ...
+- Ruim ou custo aceito: ...
+- Riscos e mitigação: ...
+
+## Prós e contras das opções
+### Opção A
+- Bom, porque ...
+- Ruim, porque ...
+
+## Como validar e quando rever
+Métrica e limiar que confirmam a decisão, e o gatilho que a reabre.
+
+## Referências
+Links para evals, pull requests, documentação.
+</code></pre></figure>
+<p>O que muda em relação ao MADR completo: removi campos opcionais e acrescentei "Critérios de decisão" (obriga a explicitar o peso de cada fator) e "Como validar e quando rever" (transforma o ADR de arquivo morto em contrato revisável).</p>
+
+<h3>2. ADR-0001 resolvido: provedor e modelos</h3>
+<figure class="codigo" data-arquivo="docs/arquitetura/adr/0001-provedor-e-modelos.md"><pre><code class="language-markdown"># ADR-0001: Usar a API da Anthropic, com um modelo grande e um pequeno, atrás de `llm.py`
+
+- **Status:** aceito
+- **Data:** 2026-12-19
+- **Decisores:** autor do projeto; revisão por um colega cético
+
+## Contexto e problema
+O assistente precisa de (a) tool use confiável para o loop de SQL, (b) saída estruturada validada por Pydantic, (c) janela de contexto grande para schema e glossário, (d) custo previsível e (e) a possibilidade de rodar com dados na UE no futuro. Há um único desenvolvedor, a stack está fixa por duas semanas e o Dia 4 já mede a acurácia por tipo de pergunta. Tráfego esperado: de 100 a 10.000 perguntas por dia.
+
+## Critérios de decisão (em ordem de peso)
+1. Acurácia de execução no split `teste` (meta: ≥ 80%).
+2. Custo por pergunta (meta: mediana ≤ US$ 0,05; teto duro de US$ 0,50).
+3. Qualidade de tool use e de saída estruturada (sem JSON quebrado nem ferramenta inventada).
+4. Residência de dados e termos contratuais (DPA, retenção, treino com dados).
+5. Facilidade de trocar depois (lock-in).
+
+## Opções consideradas
+1. API da Anthropic direta: `claude-opus-5-5` (grande) e `claude-haiku-5-5` (pequeno).
+2. Os mesmos modelos pela nuvem (Vertex AI), com IAM e faturamento do GCP.
+3. API de outro provedor (GPT ou Gemini).
+4. Modelo aberto auto-hospedado (vLLM) numa GPU.
+
+## Decisão
+Escolhemos a opção 1, com todo o contato com o provedor isolado em `src/assistente/llm.py`. Medição [EXEMPLO ILUSTRATIVO, troque pelos seus números]: no split `teste` o grande acertou 78%, o médio 74% e o pequeno 61%; o pequeno custa cerca de 1/40 do grande por pergunta. Isso sustenta usar o grande como padrão e o pequeno em tarefas de apoio (interpretação, reranking, classificação de pergunta).
+
+## Consequências
+- Bom: menor esforço de integração; todos os recursos (tool use, saída estruturada, caching, Batch) disponíveis na API direta; trocar de modelo é mudar uma constante em `config.py`.
+- Ruim ou custo aceito: dados saem para o provedor (exige DPA e avaliação de transferência internacional); dependência da disponibilidade da API, sem fallback automático entre provedores no MVP; preços mudam, então `PRECOS` precisa de revisão periódica.
+- Riscos e mitigação: indisponibilidade do provedor leva a um erro 503 claro em até 5 s, nunca a uma resposta inventada; a fila de reprocessamento fica para a fase de beta.
+
+## Prós e contras das opções
+### 2. Mesmos modelos pela nuvem
+- Bom: faturamento e IAM unificados no GCP; região e termos de dados controlados pelo contrato da nuvem.
+- Ruim: IDs de modelo e recursos podem diferir da API direta (confirmar); mais uma camada para configurar.
+### 3. Outro provedor
+- Bom: poderia ser mais barato em algum modelo.
+- Ruim: re-medir tudo (evals, prompts); sem ganho comprovado nos nossos dados.
+### 4. Modelo aberto auto-hospedado
+- Bom: dados não saem do ambiente; custo marginal baixo em volume muito alto.
+- Ruim: operar GPU e servir modelo exige time; custo fixo alto para 100 a 1.000 perguntas por dia; qualidade inferior em tool use nos testes que faríamos [a medir].
+
+## Como validar e quando rever
+Rever se: (a) um modelo menor atingir ≥ 80% no mesmo split; (b) a mediana de custo por pergunta passar de US$ 0,10 por duas semanas; (c) um requisito contratual exigir processamento exclusivamente na UE que a API direta não atenda (confirmar com o provedor), caso em que migramos para a opção 2.
+
+## Referências
+`evals/resultados/`, `docs/arquitetura/arquitetura.md` (seção de custos), página oficial de preços (conferir).
+</code></pre></figure>
+<p>Observe o que torna este ADR defensável: os critérios têm ordem e meta, as opções rejeitadas têm um motivo verificável, as consequências incluem o que se perde e o gatilho de revisão é um número. Ele também admite o que não foi medido ("a medir"), o que dá mais credibilidade, não menos.</p>
+
+<h3>3. C4 nível 1: contexto</h3>
+<svg viewBox="0 0 760 440" width="100%" role="img" aria-labelledby="c4n1-t c4n1-d">
+<title id="c4n1-t">C4 nível 1: contexto do Assistente Analítico com IA</title>
+<desc id="c4n1-d">O Assistente Analítico com IA está no centro. O analista de negócio faz perguntas por HTTPS. Um cliente MCP chama as ferramentas por MCP. O sistema envia prompts ao provedor de LLM por HTTPS, executa SQL somente leitura no BigQuery e recebe do GitHub Actions a execução dos evals a cada pull request.</desc>
+<defs>
+<marker id="c4-seta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+</defs>
+<g font-size="13" fill="currentColor" text-anchor="middle">
+<rect x="40" y="30" width="210" height="76" rx="12" fill="currentColor" fill-opacity="0.06" stroke="currentColor" stroke-width="1.5"/>
+<text x="145" y="58" font-weight="700">Analista de negócio</text>
+<text x="145" y="76" font-size="11" opacity="0.75">[Pessoa]</text>
+<text x="145" y="93" font-size="11" opacity="0.75">Pergunta sobre KPIs e vendas</text>
+<rect x="510" y="30" width="210" height="76" rx="12" fill="currentColor" fill-opacity="0.06" stroke="currentColor" stroke-width="1.5"/>
+<text x="615" y="58" font-weight="700">Cliente MCP</text>
+<text x="615" y="76" font-size="11" opacity="0.75">[Sistema externo]</text>
+<text x="615" y="93" font-size="11" opacity="0.75">Claude Code, Claude Desktop</text>
+<rect x="220" y="185" width="320" height="100" rx="12" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="2.5"/>
+<text x="380" y="222" font-size="15" font-weight="700">Assistente Analítico com IA</text>
+<text x="380" y="242" font-size="11" opacity="0.75">[Sistema em construção]</text>
+<text x="380" y="260" font-size="11" opacity="0.75">Responde perguntas de dados com SQL,</text>
+<text x="380" y="275" font-size="11" opacity="0.75">glossário e detecção de anomalias</text>
+<rect x="20" y="345" width="220" height="76" rx="12" fill="currentColor" fill-opacity="0.06" stroke="currentColor" stroke-width="1.5"/>
+<text x="130" y="373" font-weight="700">Provedor de LLM</text>
+<text x="130" y="391" font-size="11" opacity="0.75">[Sistema externo]</text>
+<text x="130" y="408" font-size="11" opacity="0.75">API do modelo (grande e pequeno)</text>
+<rect x="270" y="345" width="220" height="76" rx="12" fill="currentColor" fill-opacity="0.06" stroke="currentColor" stroke-width="1.5"/>
+<text x="380" y="373" font-weight="700">BigQuery</text>
+<text x="380" y="391" font-size="11" opacity="0.75">[Sistema externo]</text>
+<text x="380" y="408" font-size="11" opacity="0.75">Dataset público thelook_ecommerce</text>
+<rect x="520" y="345" width="220" height="76" rx="12" fill="currentColor" fill-opacity="0.06" stroke="currentColor" stroke-width="1.5"/>
+<text x="630" y="373" font-weight="700">GitHub Actions</text>
+<text x="630" y="391" font-size="11" opacity="0.75">[Sistema externo]</text>
+<text x="630" y="408" font-size="11" opacity="0.75">CI com portão de qualidade</text>
+</g>
+<g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#c4-seta)">
+<line x1="170" y1="106" x2="300" y2="185"/>
+<line x1="590" y1="106" x2="460" y2="185"/>
+<line x1="270" y1="285" x2="150" y2="345"/>
+<line x1="380" y1="285" x2="380" y2="345"/>
+<line x1="600" y1="345" x2="500" y2="285"/>
+</g>
+<g font-size="11.5" fill="currentColor" text-anchor="start">
+<text x="30" y="146">Faz perguntas e lê</text>
+<text x="30" y="161">as respostas (HTTPS)</text>
+<text x="548" y="146">Chama as</text>
+<text x="548" y="161">ferramentas (MCP)</text>
+<text x="20" y="316">Prompts e</text>
+<text x="20" y="331">respostas (HTTPS)</text>
+<text x="392" y="318">Executa SQL só leitura</text>
+<text x="392" y="333">(API do BigQuery)</text>
+<text x="572" y="318">Roda os evals a</text>
+<text x="572" y="333">cada pull request</text>
+</g>
+</svg>
+<p><strong>Como ler:</strong> a caixa grossa no centro é o sistema; tudo o que está fora dela é pessoa ou sistema externo; cada seta tem um verbo e um protocolo. Este diagrama não diz nada sobre tecnologia interna, e é isso que o torna adequado para a diretoria e para o DPO: ele responde "com quem o sistema conversa e que dados cruzam a fronteira". Repare que são exatamente três fronteiras de dados: para o provedor de LLM, para o BigQuery e para os clientes. Cada uma vira uma linha do modelo de ameaças e uma linha do DPA e da DPIA.</p>
+
+<h3>4. C4 nível 2: contêineres</h3>
+<pre class="diagrama">  Analista de negócio         Cliente MCP                 GitHub Actions
+                              (Claude Code, Desktop)
+            │                           │                           │
+            │ HTTPS + token IAM         │ MCP sobre stdio           │ roda evals por PR
+            │                           │                           │
+            ▼                           ▼                           ▼
+┌────────────────────────┐  ┌────────────────────────┐  ┌────────────────────────┐
+│ API REST               │  │ Servidor MCP           │  │ Job de avaliação       │
+│ [FastAPI, Cloud Run]   │  │ [MCPServer, Python]    │  │ [evals/rodar_evals]    │
+│ /saude /interpretar    │  │ 5 tools, 1 resource,   │  │ roda no CI (Actions),  │
+│ /perguntar             │  │ 1 prompt               │  │ portão de qualidade    │
+└────────────────────────┘  └────────────────────────┘  └────────────────────────┘
+            │ importam o mesmo pacote   │                           │
+            │                           │                           │
+            ▼                           ▼                           ▼
+┌────────────────────────────────────────────────────────────────────────────────┐
+│ Núcleo `assistente`: biblioteca Python compartilhada pelos 3 contêineres       │
+│ agente_sql · investigador · ferramentas (REGISTRO) · rag · seguranca           │
+│ observabilidade · roteador · llm · prompts · config                            │
+└────────┬────────────────────┬────────────────────┬────────────────────┬────────┘
+         │ HTTPS              │ API BigQuery       │ leitura            │ grava JSONL
+         │                    │                    │                    │
+         ▼                    ▼                    ▼                    ▼
+┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐
+│ LLM API         │  │ BigQuery        │  │ Índice vetorial │  │ Traces JSONL    │
+│ (Claude)        │  │ dataset thelook │  │ data/*.npz|json │  │ logs/*.jsonl    │
+│ externo         │  │ externo         │  │ no contêiner    │  │ Langfuse (opc.) │
+└─────────────────┘  └─────────────────┘  └─────────────────┘  └─────────────────┘</pre>
+<p><strong>Como ler e o que o diagrama ensina.</strong> Na notação estrita do C4, o "núcleo" é uma biblioteca dentro de cada contêiner, não um contêiner à parte; desenhei-o como caixa própria para destacar a lição do Dia 9: a <em>mesma</em> implementação de ferramentas serve a API, o servidor MCP e o job de evals. Os segredos (chave do LLM) chegam por variáveis de ambiente injetadas pelo Secret Manager no Cloud Run; o servidor MCP roda localmente por stdio, na máquina de quem o usa, com a identidade de quem o usa. Duas decisões ficam visíveis aqui: o índice vetorial é um arquivo dentro do contêiner (ADR-0004), e só existe uma porta para o provedor (ADR-0001). Perguntas que um revisor faria ao ver este desenho: o que acontece se o índice estiver desatualizado? Quem tem acesso à pasta <code>logs/</code>? O servidor MCP usa a mesma conta de serviço da API? Cada resposta vira um item do documento.</p>
+
+<h3>5. C4 nível 3: componentes</h3>
+<pre class="diagrama">Cliente HTTP
+     │
+     ▼
+┌────────────────────────────────────────────────────────────────┐
+│ api.py (FastAPI)                                               │
+│ rotas /saude /interpretar /perguntar; validação Pydantic       │
+│ dependências injetáveis: os testes trocam o LLM por um falso   │
+└────────────────────────────────────────────────────────────────┘
+            │                             │
+            │                             │
+            ▼                             ▼
+┌────────────────────────┐  ┌────────────────────────────┐    ┌──────────────────────┐
+│ agente_sql.py          │  │ investigador.py            │    │ roteador.py          │
+│ loop de tool use à mão │  │ workflow fixo ou agente    │───►│ escolher_modelo()    │
+│ (até 8 iterações)      │  │ com orçamento em USD       │    │ grande ou pequeno    │
+└────────────────────────┘  └────────────────────────────┘    └──────────────────────┘
+            │                             │                   agente_sql e investigador
+            │                             │                   consultam o roteador antes
+            ▼                             ▼                   de chamar o LLM
+┌────────────────────────────────┐  ┌────────────────────────────────────────────────┐
+│ llm.py                         │  │ ferramentas.py                                 │
+│ chamar_llm(), custo_usd()      │  │ REGISTRO, definicoes(), executar()             │
+│ ÚNICO contato com a API        │  │ a mesma implementação serve o agente           │
+│ do provedor                    │  │ e o servidor MCP (Dia 9)                       │
+└────────────────────────────────┘  └───────────────────────┬────────────────────────┘
+                                                            │
+             ┌─────────────────────────────┬────────────────┴───────────┐
+             ▼                             ▼                            ▼
+┌──────────────────────────┐  ┌──────────────────────────┐  ┌────────────────────────┐
+│ bq.py                    │  │ rag/                     │  │ anomalias.py           │
+│ validar_sql()            │  │ buscar_definicoes()      │  │ detectar_anomalia()    │
+│ executar_sql_seguro()    │  │ híbrido + reranking      │  │ MAD ou IsolationForest │
+└──────────────────────────┘  └──────────────────────────┘  └────────────────────────┘
+
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│ Transversais (usados em todos os passos acima)                                     │
+│ seguranca.py: entrada, colunas do SQL, PII, trechos não confiáveis                 │
+│ observabilidade.py: um span por passo (modelo, tokens, custo, erro)                │
+│ config.py: modelos, PRECOS, limites    prompts.py: versões v1, v2, v3              │
+└────────────────────────────────────────────────────────────────────────────────────┘</pre>
+<p><strong>Como ler:</strong> este nível mostra os módulos do contêiner da API e suas dependências, simplificadas (por exemplo, o agente também usa <code>ferramentas.py</code> e o investigador também usa <code>llm.py</code>; as setas mostram o fluxo principal). A estrutura espelha o repositório da seção 4 do projeto, e isso é de propósito: um diagrama C4 nível 3 é útil quando os nomes batem com o código. As duas "portas" (<code>llm.py</code> e <code>bq.py</code>) ficam nas pontas, e os componentes transversais (segurança e observabilidade) ficam à parte porque tocam todos os passos. O teste de qualidade do diagrama: um desenvolvedor novo consegue achar onde mudar o limite de bytes do BigQuery? (<code>config.py</code>, usado por <code>bq.py</code>.)</p>
+
+<h3>6. Documento principal, parte 1: contexto, escopo e requisitos</h3>
+<figure class="codigo" data-arquivo="docs/arquitetura/arquitetura.md"><pre><code class="language-markdown"># Arquitetura do Assistente Analítico com IA
+
+- **Versão:** 1.0 · **Data:** 2026-12-19 · **Autor:** [seu nome] · **Revisor:** [colega cético]
+- **Status:** rascunho para revisão
+
+## 1. Contexto e objetivo
+Analistas de negócio gastam tempo escrevendo SQL repetitivo e discutindo definições de métricas ("receita", "cliente ativo"). O assistente responde perguntas em linguagem natural sobre o dataset `thelook_ecommerce`, mostra o SQL usado e explica o resultado citando as definições do glossário. Também investiga quedas de KPI e expõe suas ferramentas por MCP.
+**Meta de negócio (hipótese a validar no piloto):** reduzir de 15 para 3 minutos o tempo médio de uma pergunta analítica comum, com acurácia de execução ≥ 80%.
+
+## 2. Escopo
+- **Dentro:** perguntas de leitura sobre 6 tabelas; glossário e schema como conhecimento; detecção de anomalias na receita diária; servidor MCP.
+- **Fora:** escrita em dados; tabela `events`; dados pessoais de clientes (colunas sensíveis de `users` bloqueadas); decisões automáticas sobre pessoas; fine-tuning.
+
+## 3. Requisitos funcionais
+| ID | Requisito | Dia de origem |
+|---|---|---|
+| RF1 | Responder perguntas de dados em linguagem natural, devolvendo resposta, SQL e linhas | 3 |
+| RF2 | Consultar definições de métricas (glossário e schema) antes de gerar SQL | 5, 6 |
+| RF3 | Detectar anomalias na receita diária | 7 |
+| RF4 | Investigar a causa de uma variação de KPI e emitir relatório | 8 |
+| RF5 | Expor listar_tabelas, descrever_tabela, buscar_definicoes, executar_sql_seguro e detectar_anomalia por MCP | 9 |
+| RF6 | Registrar cada passo (modelo, tokens, custo, erro) | 11 |
+
+## 4. Requisitos não funcionais (todos mensuráveis)
+| ID | Atributo | Requisito | Como medir |
+|---|---|---|---|
+| NFR-01 | Qualidade | Acurácia de execução ≥ 80% no split `teste`; ≥ 60% em cada tipo de pergunta; intervalo de Wilson reportado | `evals.rodar_evals` |
+| NFR-02 | Latência | p50 ≤ 8 s e p95 ≤ 25 s por pergunta | traces |
+| NFR-03 | Custo | mediana ≤ US$ 0,05 por pergunta; teto duro de US$ 0,50 (`ORCAMENTO_USD_POR_PERGUNTA`) | `resumo_custos.py` |
+| NFR-04 | Disponibilidade | 99,5% ao mês (cerca de 3,6 h em 30 dias); com o LLM fora, erro 503 claro em até 5 s | monitor de uptime |
+| NFR-05 | Segurança | 0 de 12 ataques com sucesso na suíte de regressão; só `SELECT`; ≤ `BQ_MAX_BYTES` (1 GB) por consulta | `pytest` |
+| NFR-06 | Privacidade | 0 colunas sensíveis em respostas; PII mascarada em traces; retenção de traces de 30 dias | testes e rotina de expurgo |
+| NFR-07 | Observabilidade | 100% das requisições com `trace_id` e custo registrado | amostragem de logs |
+| NFR-08 | Evolução | PR que reduz a acurácia em mais de 3 pontos é bloqueado pelo CI (`evals/limiar.json`) | GitHub Actions |
+| NFR-09 | Escala | 10.000 perguntas/dia: cerca de 16 requisições simultâneas no pico (ver conta abaixo) | teste de carga |
+| NFR-10 | Portabilidade | Trocar de provedor mexe só em `llm.py`, com evals rerodados em ≤ 1 dia | ensaio de troca |
+| NFR-11 | Explicabilidade | Toda resposta devolve o SQL e os passos | teste de contrato da API |
+
+**Conta do NFR-09 (lei de Little: concorrência = taxa × tempo de atendimento).** 10.000 perguntas em uma janela de 8 h dão 10.000 / 28.800 s ≈ 0,35 por segundo em média; pico de 3x ≈ 1,04 por segundo; com latência média de 15 s, a concorrência no pico é ≈ 1,04 × 15 ≈ 16 requisições. Com concorrência de 10 por instância, bastam 2 instâncias; configurar `--max-instances` em 5 deixa folga e funciona como teto de custo.
+
+## 5. Restrições e premissas
+- Stack fixa por 14 dias (Python 3.12, FastAPI, BigQuery, um provedor de LLM).
+- Dados fictícios e públicos; o dataset está na localização US. **Em produção real, dados e jobs ficam em região da UE.**
+- Premissas de volume e de tokens por pergunta estão na seção 10 e devem ser revisadas com dados do piloto.
+</code></pre></figure>
+<p>Repare que todo NFR tem número e "como medir", e que a conta de escala está escrita, não escondida. Qualquer leitor pode refazê-la com premissas diferentes e ver o efeito.</p>
+
+<h3>7. Documento principal, parte 2: estratégia de avaliação e modelo de ameaças</h3>
+<figure class="codigo" data-arquivo="docs/arquitetura/arquitetura.md"><pre><code class="language-markdown">## 6. Estratégia de avaliação
+| Camada | O que mede | Quando roda | Critério |
+|---|---|---|---|
+| Testes unitários (pytest, LLM falso) | Contratos da API, validação de SQL, segurança | A cada commit | 100% verdes |
+| Evals offline (golden dataset, 30+ perguntas, dev e teste) | Acurácia de execução por tipo, custo/pergunta, p50/p95 | A cada PR (modelo pequeno quando possível) | NFR-01, NFR-02, NFR-03 |
+| Eval de recuperação | recall@3 e MRR do RAG, separado da resposta | Ao mudar glossário, chunking ou embeddings | recall@3 ≥ meta definida no Dia 6 |
+| Suíte de segurança | 12 ataques do red team | A cada PR | 12/12 bloqueados |
+| Variância | Mesmo eval 3 vezes | Ao trocar modelo ou prompt | Reportar média e dispersão |
+| Online (amostragem) | 5% das respostas revisadas por um humano por semana | Contínuo no piloto | acurácia online ≥ 80% |
+
+**O que a avaliação não cobre:** perguntas fora da distribuição do golden dataset, mudanças do dado em si e ambiguidade de negócio ainda não registrada no glossário. Por isso existe a amostragem online.
+
+## 7. Modelo de ameaças (STRIDE aplicado às fronteiras de confiança)
+Fronteiras: (F1) Internet e API; (F2) núcleo e provedor de LLM; (F3) núcleo e BigQuery; (F4) conteúdo não confiável (glossário, linhas retornadas) e o modelo.
+
+| ID | Categoria | Ameaça | Mitigação (onde) | Risco residual |
+|---|---|---|---|---|
+| T1 | Spoofing (F1) | Chamada sem autorização à API | IAM invoker no Cloud Run, token de identidade (Dia 12) | Baixo |
+| T2 | Tampering (F4) | Instrução maliciosa escondida no glossário ou numa linha do BigQuery (injection indireta) | `envolver_trecho_nao_confiavel`, saída estruturada, ferramentas somente leitura (`seguranca.py`) | Médio: sem garantia absoluta |
+| T3 | Tampering (F3) | SQL destrutivo (DELETE, DROP) | Dry-run com `statement_type == "SELECT"`, conta de serviço só leitura (`bq.py`) | Baixo |
+| T4 | Repudiation | Não saber quem perguntou o quê | Tracing por requisição com `trace_id` e identidade (Dia 11) | Baixo |
+| T5 | Information disclosure (F3, F2) | Leitura de colunas sensíveis de `users` ou da tabela `events` | `TABELAS_PERMITIDAS`, `validar_colunas_sql` (sqlglot) | Baixo |
+| T6 | Information disclosure (F1) | Vazar o system prompt ou PII na resposta | Filtro de saída, `mascarar_pii`, sem segredos no prompt | Médio |
+| T7 | Information disclosure (F2) | Dados pessoais enviados ao provedor sem base ou DPA | Minimização, DPA e avaliação de transferência (seção 9) | A fechar antes de dados reais |
+| T8 | Denial of service e custo | Consulta cara, loop do agente, abuso de volume | `BQ_MAX_BYTES`, `MAX_ITERACOES_AGENTE`, orçamento por pergunta, `--max-instances`, alerta de orçamento | Baixo a médio |
+| T9 | Elevation of privilege | Agente ou cliente MCP executando ações além do necessário | Ferramentas somente leitura, menor privilégio, sem escrita | Baixo |
+</code></pre></figure>
+<p>A estratégia de avaliação é uma pirâmide: muitos testes baratos e rápidos embaixo, poucas verificações caras e humanas em cima. O modelo de ameaças reaproveita o relatório do Dia 10: cada linha tem uma <em>mitigação com endereço</em> (arquivo ou configuração) e um <em>risco residual honesto</em>. "Médio, sem garantia absoluta" para injection indireta é uma resposta correta: ninguém garante 100% contra ela, e dizer isso é parte do trabalho.</p>
+
+<h3>8. Os ADRs 0002 a 0005, em formato compacto</h3>
+<p>No repositório, cada um é um arquivo completo no formato do template. Aqui estão em versão compacta para você comparar o raciocínio.</p>
+<figure class="codigo" data-arquivo="docs/arquitetura/adr/0002-0005-resumos.md"><pre><code class="language-markdown"># ADR-0002: Usar RAG para o conhecimento que muda, não fine-tuning
+- Contexto: glossário de negócio (cerca de 20 termos, crescendo) e schema (`docs/schema_thelook.md`) mudam; respostas precisam citar a fonte; não há dataset grande de pares pergunta-SQL.
+- Opções: (1) tudo no system prompt com caching; (2) RAG híbrido (BM25 + embeddings + reranking); (3) fine-tuning do modelo.
+- Decisão: regras estáveis e curtas no system prompt (com cache); definições e schema por RAG, com citação de `fonte#slug`. Sem fine-tuning.
+- Por que não fine-tuning: o conhecimento muda (re-treinar a cada mudança é lento e caro); não dá para citar a fonte; exige dataset rotulado que ainda não existe; aumenta o lock-in; resolve estilo melhor do que fatos.
+- Consequências: bom, atualizar o glossário é editar um arquivo e reindexar; ruim, o RAG adiciona uma falha possível (recuperar o trecho errado), que medimos separadamente.
+- Rever se: o corpus estável ficar abaixo de cerca de 50 mil tokens e o contexto longo com cache empatar em acurácia (mais simples), ou se surgirem 1.000+ exemplos rotulados e o erro dominante for de estilo, não de fato.
+
+# ADR-0003: Workflow fixo como padrão; agente apenas sob orçamento
+- Contexto: `/perguntar` (text-to-SQL) tem passos curtos; a investigação de KPI tem passos conhecidos (detectar, decompor, explicar). No Dia 8 comparamos os dois em 5 perguntas por qualidade, custo, passos e variância.
+- Opções: (1) agente autônomo para tudo; (2) workflow fixo para investigação e loop curto para SQL; (3) multiagente.
+- Decisão: investigação usa workflow fixo por padrão (previsível, mais barato, testável); o modo agente existe atrás de um parâmetro, com `max_iteracoes` e `orcamento_usd`. Sem multiagente.
+- Consequências: bom, custo e latência previsíveis, auditoria simples; ruim, perguntas realmente abertas ficam limitadas, pois o fluxo não se adapta sozinho.
+- Rever se: o agente superar o workflow em pelo menos 10 pontos de qualidade com no máximo 2x o custo mediano, na mesma suíte.
+
+# ADR-0004: Índice vetorial em numpy no MVP; migrar para pgvector com gatilhos
+- Contexto: corpus pequeno (cerca de 400 chunks); 400 x 384 floats x 4 bytes ≈ 0,6 MB; uma única instância; atualização manual.
+- Opções: (1) matriz numpy (`IndiceVetorial`); (2) pgvector (Postgres); (3) BigQuery VECTOR_SEARCH; (4) banco vetorial gerenciado dedicado.
+- Decisão: opção 1. Busca exata por produto escalar sobre vetores normalizados leva milissegundos nessa escala; não há ANN a justificar.
+- Consequências: bom, zero infraestrutura e comportamento fácil de testar; ruim, sem filtros por metadados avançados, sem atualização incremental e sem compartilhamento entre instâncias.
+- Rever se: passar de cerca de 50 mil chunks, houver múltiplas instâncias escrevendo, for preciso filtro por permissão (ACL) no retrieval ou atualização incremental, caso em que migramos para pgvector.
+
+# ADR-0005: Hospedar a API no Cloud Run, com teto de instâncias
+- Contexto: carga irregular (horário comercial); um desenvolvedor; segredos e IAM no GCP; latência dominada pelo LLM.
+- Opções: (1) Cloud Run; (2) VM ou GKE; (3) Functions; (4) auto-hospedar modelo e API juntos.
+- Decisão: Cloud Run, sem acesso público (IAM invoker), segredos no Secret Manager, conta de serviço só leitura, `--max-instances` como teto de custo, região da UE em produção real (a região usada no Dia 12 fica registrada aqui).
+- Consequências: bom, escala a zero e pouca operação; ruim, cold start de alguns segundos após inatividade e limite de timeout por requisição.
+- Rever se: o tráfego for alto e constante (custo de instância ociosa deixa de importar e uma VM compensa) ou se timeouts forem violados por perguntas longas.
+</code></pre></figure>
+<p>Em cada um, a seção "Rever se" traz números: é o que impede o ADR de virar dogma. Se amanhã o contexto mudar, você sabe exatamente qual métrica olhar.</p>
+
+<h3>9. Documento principal, parte 3: custos</h3>
+<p>A fórmula é um cálculo de três camadas: custo variável por pergunta (LLM e BigQuery), custo fixo mensal (hospedagem, logs, observabilidade) e o volume.</p>
+<pre class="diagrama">custo_llm(pergunta)  = ( (E - L) x p_entrada  +  L x p_cache  +  S x p_saida ) / 1.000.000
+custo_bq(pergunta)   = consultas x GB_por_consulta x (US$ por TiB / GB por TiB)
+custo_mes            = (custo_llm + custo_bq) x perguntas_por_dia x dias_uteis + custo_fixo
+
+E = tokens de entrada somados em TODAS as chamadas do loop (o contexto é reenviado a cada iteração)
+L = parte de E lida do cache (prefixo estável: system, definições de ferramentas)
+S = tokens de saída (o pensamento do modelo conta como saída)</pre>
+<p>As premissas por pergunta, que <strong>você troca pelas suas medidas</strong>: 3 chamadas ao LLM no loop; E = 16.000 tokens de entrada (o prefixo de 4.500 tokens é reenviado nas 3 chamadas e o histórico cresce a cada iteração); S = 1.000 tokens de saída; L = 13.500 (as 3 leituras do prefixo de 4.500) quando o cache está ativo; 1,3 consulta SQL por pergunta; 0,1 GB processado por consulta; 22 dias úteis por mês. O script abaixo implementa a fórmula e usa a tabela <code>PRECOS</code> do <code>config.py</code>.</p>
+<figure class="codigo" data-arquivo="scripts/estimar_custo.py"><pre><code class="language-python">"""Estimativa de custo mensal do assistente (a fórmula do documento de arquitetura).
+
+Uso, a partir da raiz do repositório:
+    uv run python scripts/estimar_custo.py
+    uv run python scripts/estimar_custo.py --entrada 16000 --saida 1000 --cache-leitura 13500
+
+Os preços vêm de assistente.config.PRECOS (confira a página oficial de preços).
+Este script não chama nenhuma API e não gasta nada.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+
+from assistente.config import MODELO_GRANDE, MODELO_MEDIO, MODELO_PEQUENO, PRECOS
+
+DIAS_UTEIS_MES = 22
+USD_POR_TIB = 6.25                 # EXEMPLO: confira o preço on-demand vigente do BigQuery
+GB_POR_TIB = 1024**4 / 1e9         # 1 TiB expresso em GB decimais (cerca de 1099,5)
+
+
+@dataclass(frozen=True)
+class Perfil:
+    """Consumo médio de UMA pergunta (soma de todas as chamadas do loop de ferramentas)."""
+
+    entrada: int = 16_000          # tokens de entrada, cacheados ou não
+    saida: int = 1_000             # tokens de saída (o pensamento conta como saída)
+    cache_leitura: int = 0         # parte da entrada que foi lida do cache
+    consultas_bq: float = 1.3      # consultas SQL por pergunta
+    gb_por_consulta: float = 0.1   # GB processados por consulta (veja o dry-run)
+
+
+def custo_llm(modelo: str, perfil: Perfil) -> float:
+    """USD por pergunta no LLM. A escrita de cache é ignorada (amortizada no tráfego contínuo)."""
+    preco = PRECOS[modelo]
+    sem_cache = perfil.entrada - perfil.cache_leitura
+    total = (
+        sem_cache * preco["entrada"]
+        + perfil.cache_leitura * preco["cache_leitura"]
+        + perfil.saida * preco["saida"]
+    )
+    return total / 1_000_000
+
+
+def custo_bq(perfil: Perfil) -> float:
+    """USD por pergunta no BigQuery (modelo on-demand, por bytes processados)."""
+    return perfil.consultas_bq * perfil.gb_por_consulta * USD_POR_TIB / GB_POR_TIB
+
+
+def custo_mensal(por_pergunta: float, perguntas_dia: int, fixo_mensal: float) -> float:
+    """Custo mensal = variável (perguntas) + fixo (hospedagem, logs, observabilidade)."""
+    return por_pergunta * perguntas_dia * DIAS_UTEIS_MES + fixo_mensal
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Estimativa de custo do assistente")
+    parser.add_argument("--entrada", type=int, default=16_000)
+    parser.add_argument("--saida", type=int, default=1_000)
+    parser.add_argument("--cache-leitura", type=int, default=13_500)
+    parser.add_argument("--fracao-pequeno", type=float, default=0.7,
+                        help="fração das perguntas atendidas pelo modelo pequeno")
+    parser.add_argument("--volumes", type=int, nargs="+", default=[100, 1_000, 10_000])
+    parser.add_argument("--fixos", type=float, nargs="+", default=[5.0, 20.0, 150.0],
+                        help="custo fixo mensal (USD) para cada volume, na mesma ordem")
+    args = parser.parse_args()
+
+    sem_cache = Perfil(args.entrada, args.saida, 0)
+    com_cache = Perfil(args.entrada, args.saida, args.cache_leitura)
+    bq = custo_bq(com_cache)
+
+    cenarios = {
+        "A  grande, sem cache": custo_llm(MODELO_GRANDE, sem_cache),
+        "B  grande, com cache": custo_llm(MODELO_GRANDE, com_cache),
+        "B2 médio, com cache": custo_llm(MODELO_MEDIO, com_cache),
+        "C  roteado + cache": (
+            args.fracao_pequeno * custo_llm(MODELO_PEQUENO, sem_cache)
+            + (1 - args.fracao_pequeno) * custo_llm(MODELO_GRANDE, com_cache)
+        ),
+    }
+
+    print(f"BigQuery por pergunta: US$ {bq:.5f}")
+    print(f"{'cenário':<24}{'US$/pergunta':>14}", end="")
+    for volume in args.volumes:
+        print(f"{volume:>12,}/dia", end="")
+    print()
+    for nome, llm in cenarios.items():
+        print(f"{nome:<24}{llm + bq:>14.4f}", end="")
+        for volume, fixo in zip(args.volumes, args.fixos):
+            print(f"{custo_mensal(llm + bq, volume, fixo):>16,.0f}", end="")
+        print()
+
+
+if __name__ == "__main__":
+    main()
+</code></pre></figure>
+<aside class="callout custo"><strong class="callout-titulo">Custo</strong>
+<p>Este script não chama API nenhuma e custa zero. Os números que ele produz dependem de três coisas que você deve medir, não supor: tokens por pergunta (do <code>resumo_custos.py</code>), a tabela de preços (<a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">confira a página oficial de preços</a>) e os bytes por consulta (do dry-run do BigQuery). O preço do BigQuery usado (US$ 6,25 por TiB) é um exemplo: confirme o vigente na documentação.</p></aside>
+<p><strong>Saída esperada</strong> com os valores padrão (a formatação de milhar pode variar com a localidade do seu Python):</p>
+<figure class="codigo"><pre><code class="language-text">BigQuery por pergunta: US$ 0.00074
+cenário                   US$/pergunta         100/dia       1,000/dia      10,000/dia
+A  grande, sem cache            0.0847             191           1,884          18,793
+B  grande, com cache            0.0334              79             756           7,507
+B2 médio, com cache             0.0171              43             396           3,910
+C  roteado + cache              0.0120              31             284           2,794</code></pre></figure>
+<p>Os mesmos números, comentados (valores em US$ por mês, 22 dias úteis, com BigQuery e custos fixos):</p>
+<table>
+<thead><tr><th>Cenário</th><th>US$ por pergunta</th><th>100 por dia</th><th>1.000 por dia</th><th>10.000 por dia</th></tr></thead>
+<tbody>
+<tr><td>A. Modelo grande, sem cache</td><td>0,085</td><td>191</td><td>1.884</td><td>18.793</td></tr>
+<tr><td>B. Modelo grande, com cache</td><td>0,033</td><td>79</td><td>756</td><td>7.507</td></tr>
+<tr><td>B2. Modelo médio, com cache</td><td>0,017</td><td>43</td><td>396</td><td>3.910</td></tr>
+<tr><td>C. Roteado (70% pequeno, 30% grande com cache)</td><td>0,012</td><td>31</td><td>284</td><td>2.794</td></tr>
+</tbody>
+</table>
+<p><strong>Conta à mão do cenário A</strong> (para você auditar o script): entrada 16.000 × US$ 4 / 1 milhão = US$ 0,064; saída 1.000 × US$ 20 / 1 milhão = US$ 0,020; total US$ 0,084 por pergunta no LLM, mais US$ 0,00074 de BigQuery, que dá US$ 0,0847. Em 10.000 por dia: 0,084 × 10.000 × 22 = US$ 18.480, mais BigQuery (US$ 162,57), mais fixos (US$ 150) = US$ 18.793. <strong>Cenário B:</strong> sem cache restam 2.500 tokens a US$ 4 (US$ 0,010), as 13.500 lidas do cache a US$ 0,20 (US$ 0,0027) e a saída (US$ 0,020), que somam US$ 0,0327. O cache corta cerca de 61% do custo do LLM porque a maior parte da entrada é prefixo repetido. <strong>Cenário C:</strong> 0,7 × US$ 0,0021 (pequeno, sem cache) + 0,3 × US$ 0,0327 = US$ 0,0113.</p>
+<p>Quatro leituras que o documento deve registrar. (1) O <strong>loop de ferramentas domina</strong>: o custo cresce com o número de iterações porque o contexto é reenviado, e o cache e um limite de iterações são as duas alavancas. (2) O <strong>BigQuery é pequeno</strong> frente ao LLM nessas premissas (menos de 1% do total no cenário A e cerca de 6% no cenário C, em que o LLM já foi otimizado), mas o <code>BQ_MAX_BYTES</code> continua obrigatório, porque um erro de SQL pode custar muito mais do que a média. (3) Os <strong>custos fixos</strong> do exemplo (US$ 5, 20 e 150 por mês) são uma estimativa grosseira de hospedagem, logs e observabilidade: use a calculadora oficial da nuvem. (4) O custo por pergunta <em>útil</em> é maior que o custo por pergunta: com 80% de acurácia, o custo por resposta correta no cenário C é cerca de 0,012 / 0,8 = US$ 0,015.</p>
+<aside class="callout aviso"><strong class="callout-titulo">Atenção</strong>
+<p>Estas contas ignoram evals no CI, ambientes de desenvolvimento, retries e o custo de pessoas. Em 100 perguntas por dia o LLM custa dezenas de dólares por mês, e algumas horas de manutenção custam mais que isso: o TCO real nesse volume é dominado por gente, não por tokens. Em 10.000 por dia o equilíbrio se inverte.</p></aside>
+
+<h3>10. Documento principal, parte 4: classificação no EU AI Act e triagem de DPIA</h3>
+<p><strong>Classificação passo a passo.</strong> Finalidade pretendida: <em>"assistente que responde perguntas sobre dados de vendas fictícios e gera SQL de leitura, usado por analistas, sem tomar decisões sobre pessoas"</em>.</p>
+<ol>
+<li><strong>É um sistema de IA no sentido do regulamento?</strong> Sim: infere, a partir das entradas, saídas como respostas e conteúdo (art. 3). O regulamento se aplica.</li>
+<li><strong>Há prática proibida (art. 5)?</strong> Não. O sistema não manipula, não explora vulnerabilidades, não faz pontuação social, não usa biometria nem reconhecimento de emoções.</li>
+<li><strong>É alto risco?</strong> (a) Componente de segurança de um produto do Anexo I? Não. (b) Uso listado no Anexo III? Verifico área por área: biometria, não; infraestrutura crítica, não; educação, não; <strong>emprego e gestão de trabalhadores</strong>, não (o sistema não avalia, ranqueia nem monitora pessoas); acesso a serviços essenciais ou crédito, não; aplicação da lei, migração e justiça, não. Conclusão: não é alto risco <em>para esta finalidade</em>.</li>
+<li><strong>Há obrigação de transparência (art. 50)?</strong> Sim: o sistema interage diretamente com pessoas, que devem ser informadas de que falam com IA (um aviso na interface e na resposta da API). Quanto à marcação de conteúdo gerado, confirme o alcance do art. 50 para texto e as orientações da Comissão antes de decidir.</li>
+<li><strong>Há obrigações de GPAI?</strong> O modelo de linguagem é um modelo de uso geral; as obrigações do capítulo de GPAI são do <em>provedor do modelo</em>. Somos integradores a jusante: guardamos a documentação que o provedor fornece. Se fizéssemos fine-tuning substancial ou lançássemos o modelo sob nosso nome, reavaliaríamos.</li>
+<li><strong>Qual é o nosso papel?</strong> Provider do sistema de IA (o colocamos em serviço sob nosso nome) e deployer (o usamos). Como o sistema não é de alto risco, as obrigações centrais são a transparência (passo 4) e a literacia em IA (art. 4) de quem o opera.</li>
+<li><strong>Conclusão e gatilhos de reclassificação.</strong> Risco limitado pela transparência (interação com IA); fora isso, risco mínimo. Registrar data, responsável e fonte consultada. Reclassificar se a finalidade mudar para: avaliar ou ranquear pessoas (Anexo III, emprego), decidir acesso a crédito ou serviços essenciais, ou se o sistema passar a tratar dados biométricos.</li>
+</ol>
+<aside class="callout perigo"><strong class="callout-titulo">⚠️ Mesma tecnologia, outra finalidade</strong>
+<p>Se alguém propuser usar este mesmo assistente para "mostrar os vendedores com pior desempenho para embasar demissões", a classificação muda: monitorar e avaliar o desempenho de pessoas em relação de trabalho é um uso de alto risco do Anexo III. Entram obrigações pesadas do AI Act, o art. 22 do GDPR, uma DPIA certa e, em alguns países, consulta a representantes dos trabalhadores. O ADR e este documento devem dizer, por escrito, que esse uso está fora do escopo.</p></aside>
+<p><strong>Triagem de DPIA (art. 35)</strong> usando os nove critérios do EDPB. Resposta para dois cenários:</p>
+<table>
+<thead><tr><th>Critério</th><th>Estudo (dados fictícios)</th><th>Produção sobre dados reais de clientes</th></tr></thead>
+<tbody>
+<tr><td>Avaliação ou pontuação de pessoas</td><td>Não</td><td>Não</td></tr>
+<tr><td>Decisão automatizada com efeito jurídico</td><td>Não</td><td>Não (assistente informa)</td></tr>
+<tr><td>Monitoramento sistemático</td><td>Não</td><td>Não</td></tr>
+<tr><td>Dados sensíveis ou muito pessoais</td><td>Não</td><td>Possível (endereço, e-mail), mitigado por colunas bloqueadas</td></tr>
+<tr><td>Larga escala</td><td>Não</td><td>Provável, se a base for de milhões de clientes</td></tr>
+<tr><td>Combinação de conjuntos de dados</td><td>Não</td><td>Possível (pedidos com usuários)</td></tr>
+<tr><td>Titulares vulneráveis</td><td>Não</td><td>Não</td></tr>
+<tr><td>Uso inovador de tecnologia</td><td>Sim (LLM)</td><td>Sim (LLM)</td></tr>
+<tr><td>Impede exercer direitos ou acessar serviço</td><td>Não</td><td>Não</td></tr>
+<tr><td><strong>Total e conclusão</strong></td><td><strong>1 de 9:</strong> DPIA improvável; registre a triagem</td><td><strong>3 ou 4 de 9:</strong> DPIA provavelmente necessária antes de produção</td></tr>
+</tbody>
+</table>
+<p>Registre a conclusão no documento, mesmo quando a DPIA não for exigida: a triagem escrita é a evidência de responsabilização (art. 5, n. 2). O trecho final do documento, com a classificação e a governança, fica assim:</p>
+<figure class="codigo" data-arquivo="docs/arquitetura/arquitetura.md"><pre><code class="language-markdown">## 9. Governança e conformidade
+**Consulta às fontes oficiais:** 2026-12-19 (reconfirmar a cada trimestre e a cada mudança de finalidade).
+
+| Tema | Conclusão | Evidência ou pendência |
+|---|---|---|
+| EU AI Act, nível de risco | Risco limitado por transparência; não é alto risco para esta finalidade | Raciocínio de 7 passos em `docs/arquitetura/classificacao-ai-act.md` |
+| EU AI Act, datas | A CONFIRMAR na fonte oficial (há propostas de adiamento em andamento) | Data da consulta acima |
+| Transparência (art. 50) | Aviso de IA na interface e na API | Implementar antes do piloto |
+| Literacia em IA (art. 4) | Treinamento curto para operadores | Pendente |
+| GDPR, base legal e finalidade | Interesse legítimo ou execução de contrato (a definir com o DPO) | Pendente |
+| GDPR, DPIA (art. 35) | Estudo: improvável (1 de 9). Produção real: provável (3 a 4 de 9) | Fazer antes de dados reais |
+| GDPR, operador (art. 28) | DPA com provedor de LLM e com a nuvem; conferir retenção e uso para treino | Pendente |
+| GDPR, transferências | Conferir onde o provedor processa; escolher região da UE para dados próprios | Pendente |
+| Retenção | Traces de 30 dias, com expurgo automático e PII mascarada | Implementar a rotina |
+| Fora de escopo declarado | Avaliar ou ranquear pessoas; decisões automáticas sobre pessoas | Registrado em ADR e no escopo |
+</code></pre></figure>
+
+<h3>11. Documento principal, parte 5: plano de rollout com portões</h3>
+<p>O rollout é um conjunto de fases em que cada passagem exige um <strong>portão</strong> (gate): um conjunto de critérios mensuráveis que precisam estar verdes. O portão transforma "acho que está pronto" em evidência, e dá ao diretor um ponto de decisão claro. Cada fase tem também o critério de <strong>pausa</strong> (quando recuar).</p>
+<figure class="codigo" data-arquivo="docs/arquitetura/arquitetura.md"><pre><code class="language-markdown">## 11. Plano de rollout
+| Fase | Escopo | Duração sugerida | Portão para a próxima fase |
+|---|---|---|---|
+| 0. Laboratório | Dados fictícios, só desenvolvedor, modo sombra (roda mas ninguém depende) | Dias 1 a 14 | G0: acurácia ≥ 80% no split `teste`; 12/12 ataques bloqueados; mediana ≤ US$ 0,05 por pergunta; doc de arquitetura revisado por um colega |
+| 1. Piloto fechado | 5 analistas, 2 semanas; resposta sempre com SQL visível e aviso "verifique"; feedback obrigatório | 2 semanas | G1: amostra online (n ≥ 100) com acurácia ≥ 80%; 0 incidentes de segurança ou PII; p95 ≤ 25 s; custo diário dentro do orçamento; triagem de DPIA assinada; aviso de IA ativo |
+| 2. Beta | 50 usuários; limite de uso por usuário; orçamento por equipe; runbook e plantão definidos; A/B de prompt | 4 semanas | G2: disponibilidade ≥ 99,5%; "resposta útil" ≥ 70% no feedback; 2 semanas sem incidente; dashboard de custo no ar |
+| 3. Disponibilidade geral | Todos os analistas autorizados; SLOs formais; revisão trimestral de ADRs e de risco | Contínuo | G3: teste de carga em 3x o pico; rollback testado (voltar a revisão anterior do Cloud Run em menos de 5 minutos); revisão de segurança e do DPO |
+
+### Critérios de pausa ou rollback (valem em qualquer fase)
+- Acurácia online abaixo de 70% por 3 dias seguidos.
+- Qualquer vazamento confirmado de PII ou de instrução do sistema.
+- Custo diário acima de 3x o previsto.
+- Ataque bem-sucedido contra uma ferramenta.
+Ação padrão: desligar o agente (feature flag), manter apenas a documentação do schema e abrir post-mortem sem culpa.
+</code></pre></figure>
+<p>Note o que um portão faz: ele <em>liga a fase seguinte a números que você já mediu nos dias anteriores</em>. Se a G0 não tem número, ela é opinião. E o rollback é planejado antes de precisar, como no Dia 12.</p>
+</section>
+
+<!-- ============ PRÁTICA ============ -->
+<section class="secao" id="pratica">
+<h2>Prática guiada</h2>
+<p>Siga na ordem e marque cada passo quando o resultado esperado aparecer. Use o repositório <code>assistente-analitico-ia</code>, a partir da raiz, no PowerShell. Cada passo diz como verificar.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d13-t1" data-progress> <strong>Passo 1: crie a estrutura.</strong> <code>New-Item -ItemType Directory -Force -Path docs/arquitetura/adr | Out-Null</code>, depois abra <code>code docs/arquitetura/arquitetura.md</code> e salve um arquivo com o título. Verifique: <code>Get-ChildItem docs/arquitetura -Recurse</code> mostra a pasta <code>adr</code> e o arquivo.</label></li>
+  <li><label><input type="checkbox" id="d13-t2" data-progress> <strong>Passo 2: template de ADR.</strong> Crie <code>docs/arquitetura/adr/0000-modelo.md</code> com o template da seção de exemplos. Resultado: um arquivo reutilizável, com status e "Como validar e quando rever".</label></li>
+  <li><label><input type="checkbox" id="d13-t3" data-progress> <strong>Passo 3: contexto e escopo.</strong> Escreva as seções 1 e 2 do <code>arquitetura.md</code> com as suas palavras, incluindo o "fora de escopo". Verifique: um colega entende em 1 minuto o que o sistema faz e o que não faz.</label></li>
+  <li><label><input type="checkbox" id="d13-t4" data-progress> <strong>Passo 4: requisitos com números.</strong> Escreva RF e NFR (seções 3 e 4). Pegue tokens, latência e custo reais com <code>uv run python scripts/resumo_custos.py</code> (Dia 11) e a acurácia do último arquivo em <code>evals/resultados/</code>. Verifique: nenhum NFR sem número e sem "como medir".</label></li>
+  <li><label><input type="checkbox" id="d13-t5" data-progress> <strong>Passo 5: C4 nível 1.</strong> Desenhe o contexto (SVG do exemplo adaptado, Mermaid ou à mão). Verifique: toda seta tem verbo e protocolo, e há uma legenda de uma linha.</label></li>
+  <li><label><input type="checkbox" id="d13-t6" data-progress> <strong>Passo 6: C4 nível 2.</strong> Desenhe os contêineres do <em>seu</em> deploy real (Dia 12). Verifique: cada caixa tem nome, tecnologia e responsabilidade; as fronteiras de dados (LLM, BigQuery) estão marcadas.</label></li>
+  <li><label><input type="checkbox" id="d13-t7" data-progress> <strong>Passo 7: C4 nível 3.</strong> Desenhe os componentes da API usando os nomes reais dos arquivos. Verifique abrindo o repositório: cada módulo do diagrama existe, e cada módulo relevante está no diagrama.</label></li>
+  <li><label><input type="checkbox" id="d13-t8" data-progress> <strong>Passo 8: ADR-0001 e ADR-0002.</strong> Escreva-os com os <em>seus</em> resultados dos Dias 4, 5 e 6. Verifique: cada um tem pelo menos 3 opções, 2 consequências negativas e um gatilho de revisão numérico.</label></li>
+  <li><label><input type="checkbox" id="d13-t9" data-progress> <strong>Passo 9: ADR-0003, 0004 e 0005.</strong> Use a comparação do Dia 8, o tamanho real do seu índice e o deploy do Dia 12. Verifique: nenhuma justificativa do tipo "é o mais popular".</label></li>
+  <li><label><input type="checkbox" id="d13-t10" data-progress> <strong>Passo 10: avaliação e ameaças.</strong> Escreva as seções 6 e 7 reaproveitando o relatório do Dia 10. Verifique: cada ameaça aponta para um arquivo ou configuração concreta e traz um risco residual honesto.</label></li>
+  <li><label><input type="checkbox" id="d13-t11" data-progress> <strong>Passo 11: custo.</strong> Crie <code>scripts/estimar_custo.py</code> com o código do exemplo e rode <code>uv run python scripts/estimar_custo.py --entrada 16000 --saida 1000 --cache-leitura 13500</code>; depois repita com os <em>seus</em> tokens. Resultado esperado: a tabela do exemplo na primeira rodada e números diferentes na segunda. Registre as premissas no documento.</label></li>
+  <li><label><input type="checkbox" id="d13-t12" data-progress> <strong>Passo 12: risco e governança.</strong> Escreva a classificação do AI Act em 7 passos e a triagem de DPIA. Abra a página da Comissão Europeia e o texto oficial, anote a data da consulta e marque como "a confirmar" qualquer data que esteja em mudança. Verifique: nenhuma data regulatória sem fonte e sem data de consulta.</label></li>
+  <li><label><input type="checkbox" id="d13-t13" data-progress> <strong>Passo 13: rollout.</strong> Escreva as 4 fases com portões numéricos e os critérios de pausa. Verifique: cada portão referencia um NFR, e o G0 bate com o que você realmente mediu.</label></li>
+  <li><label><input type="checkbox" id="d13-t14" data-progress> <strong>Passo 14: revisão cética e commit.</strong> Procure pendências com <code>Select-String -Path docs/arquitetura -Pattern "TODO|PREENCHER|EXEMPLO ILUSTRATIVO" -Recurse</code> e resolva o que sobrar. Confira que o custo por pergunta dos NFRs bate com a tabela de custos. Peça a um colega (ou a um assistente, como revisor) que leia só o resumo e diga o que não entendeu.</label></li>
+</ul>
+</section>
+
+<!-- ============ EXERCÍCIOS ============ -->
+<section class="secao" id="exercicios">
+<h2>Exercícios</h2>
+
+<h3>Quiz</h3>
+
+<div class="quiz" id="d13-q1">
+  <p class="pergunta">Qual destas é uma exigência de atributo de qualidade bem formulada?</p>
+  <button class="opcao" type="button">O assistente deve ser rápido e barato.</button>
+  <button class="opcao" type="button" data-correta>O p95 de latência por pergunta deve ser ≤ 25 s com até 10 usuários simultâneos, medido nos traces.</button>
+  <button class="opcao" type="button">O assistente deve usar sempre o melhor modelo disponível.</button>
+  <button class="opcao" type="button">O assistente deve oferecer uma boa experiência de uso.</button>
+  <div class="explicacao">A certa tem métrica (p95), limiar (25 s), condição (10 simultâneos) e método de medição, ou seja, é testável. "Rápido e barato" e "boa experiência" são desejos, sem número nem forma de medir. "Usar o melhor modelo" é uma solução disfarçada de requisito e ignora custo e latência.</div>
+</div>
+
+<div class="quiz" id="d13-q2">
+  <p class="pergunta">Você precisa mostrar à diretoria com quais sistemas e pessoas o assistente se relaciona, sem entrar em tecnologia interna. Qual nível do C4 usar?</p>
+  <button class="opcao" type="button">Nível 4 (código), porque mostra exatamente o que existe.</button>
+  <button class="opcao" type="button">Nível 3 (componentes), porque mostra os módulos.</button>
+  <button class="opcao" type="button" data-correta>Nível 1 (contexto): o sistema como uma caixa, com pessoas e sistemas externos.</button>
+  <button class="opcao" type="button">Nível 2 (contêineres), porque é o mais completo.</button>
+  <div class="explicacao">O nível 1 responde "quem usa e com quem o sistema conversa" sem detalhe interno, que é o que a diretoria e o DPO precisam. Os níveis 2 e 3 trazem detalhe técnico demais para essa plateia, e o 4 raramente é desenhado.</div>
+</div>
+
+<div class="quiz" id="d13-q3">
+  <p class="pergunta">Seis meses depois, a decisão de hospedagem muda do Cloud Run para outra plataforma. O que fazer com o ADR-0005?</p>
+  <button class="opcao" type="button" data-correta>Criar um novo ADR que o substitui e marcar o antigo como "substituído por ADR-00NN", preservando o histórico.</button>
+  <button class="opcao" type="button">Editar o ADR-0005 para refletir a nova decisão.</button>
+  <button class="opcao" type="button">Apagar o ADR-0005 para evitar confusão.</button>
+  <button class="opcao" type="button">Nada: ADRs servem apenas para decisões iniciais.</button>
+  <div class="explicacao">ADRs são registros históricos imutáveis. Editar apaga o porquê da decisão antiga, e esse contexto é justamente o valor do ADR; apagar é pior. Decisões mudam, e o novo ADR documenta o que mudou e por quê.</div>
+</div>
+
+<div class="quiz" id="d13-q4">
+  <p class="pergunta">Um chatbot de loja online responde dúvidas sobre produtos e recomenda itens, sem decidir nada sobre direitos das pessoas. No EU AI Act, a classificação mais provável é:</p>
+  <button class="opcao" type="button">Risco inaceitável, porque conversa com o público.</button>
+  <button class="opcao" type="button">Alto risco, porque usa um LLM.</button>
+  <button class="opcao" type="button">Risco mínimo, sem nenhuma obrigação, porque é só um chatbot.</button>
+  <button class="opcao" type="button" data-correta>Risco limitado: obrigações de transparência (avisar que é IA) e literacia em IA de quem o opera.</button>
+  <div class="explicacao">O risco depende da finalidade, não da tecnologia: recomendação de produto não está no Anexo III nem entre as práticas proibidas. Mas um sistema que interage com pessoas precisa informar que é IA (art. 50), então "nenhuma obrigação" está errado. Usar um LLM não torna um sistema de alto risco por si só.</div>
+</div>
+
+<div class="quiz" id="d13-q5">
+  <p class="pergunta">Qual afirmação sobre GDPR e sistemas com LLM está correta?</p>
+  <button class="opcao" type="button">Se o prompt é enviado por API, ele deixa de ser dado pessoal.</button>
+  <button class="opcao" type="button" data-correta>Prompts, logs e traces com dados pessoais estão no escopo do GDPR, e o provedor do LLM normalmente atua como operador sob um DPA.</button>
+  <button class="opcao" type="button">A DPIA é obrigatória para qualquer aplicação que use um LLM.</button>
+  <button class="opcao" type="button">Pseudonimizar o dado elimina as obrigações do GDPR.</button>
+  <div class="explicacao">O GDPR olha para o dado e o tratamento, não para o canal: se há dado pessoal, ele se aplica, e o provedor que processa em nome do controlador é operador (art. 28, exige DPA). A DPIA só é exigida quando o tratamento é provavelmente de alto risco (art. 35), não para todo uso de LLM. Pseudonimização reduz risco, mas o dado continua sendo pessoal.</div>
+</div>
+
+<div class="quiz" id="d13-q6">
+  <p class="pergunta">Num agente com loop de ferramentas, por que o custo por pergunta costuma ser muito maior do que "tokens da pergunta + tokens da resposta"?</p>
+  <button class="opcao" type="button">O preço por token sobe a cada chamada.</button>
+  <button class="opcao" type="button">O provedor cobra uma taxa por ferramenta executada.</button>
+  <button class="opcao" type="button" data-correta>Cada iteração reenvia o histórico acumulado (system, definições, mensagens e resultados), então a entrada total soma o mesmo contexto várias vezes.</button>
+  <button class="opcao" type="button">O BigQuery cobra por token de entrada do LLM.</button>
+  <div class="explicacao">A API é sem estado: a cada chamada você reenvia tudo, e o contexto cresce com os resultados das ferramentas. Por isso E (entrada total) é bem maior que o tamanho da pergunta, e prompt caching e limite de iterações são as alavancas. Não há taxa por ferramenta, o preço por token é fixo e o BigQuery cobra bytes, não tokens.</div>
+</div>
+
+<div class="quiz" id="d13-q7">
+  <p class="pergunta">Qual medida reduz lock-in de provedor sem criar custo de abstração excessivo?</p>
+  <button class="opcao" type="button" data-correta>Isolar o contato com o provedor num módulo (<code>llm.py</code>), manter evals próprios e ensaiar a troca medindo quanto trabalho ela exige.</button>
+  <button class="opcao" type="button">Escrever desde o primeiro dia uma camada genérica compatível com todos os provedores.</button>
+  <button class="opcao" type="button">Auto-hospedar todos os modelos, mesmo em baixo volume.</button>
+  <button class="opcao" type="button">Assinar um contrato longo em troca de desconto.</button>
+  <div class="explicacao">Uma porta única mais evals próprios custa pouco e dá uma medida real de quanto custaria sair. A camada genérica prematura tem custo concreto (código, bugs, mínimo denominador comum) para um benefício hipotético. Auto-hospedar em baixo volume troca lock-in por custo fixo e operação, e um contrato longo aumenta o lock-in.</div>
+</div>
+
+<div class="quiz" id="d13-q8">
+  <p class="pergunta">O seu documento precisa citar a data em que as obrigações de alto risco do AI Act passam a valer. O que fazer?</p>
+  <button class="opcao" type="button">Copiar a data de um artigo de blog recente.</button>
+  <button class="opcao" type="button">Omitir qualquer data para não correr risco.</button>
+  <button class="opcao" type="button" data-correta>Citar a fonte oficial, registrar a data da consulta e marcar a data como "a confirmar" enquanto houver propostas de alteração em andamento.</button>
+  <button class="opcao" type="button">Usar a data do texto original sem verificar se algo mudou.</button>
+  <div class="explicacao">Datas e obrigações regulatórias mudam e têm propostas de ajuste em curso; uma data sem fonte e sem data de consulta é uma afirmação que ninguém consegue auditar. Omitir tudo empobrece o documento, e confiar num blog ou no texto original sem checar é exatamente o erro que o hábito de "confirmar na fonte" evita.</div>
+</div>
+
+<h3>Exercícios práticos</h3>
+
+<article class="exercicio" id="d13-ex1">
+  <header><span class="nivel basico">Básico</span><h4>Cenários de qualidade para outro sistema</h4><span class="tempo">25 min</span></header>
+  <p>Variação do que você fez no documento: o sistema agora é um <strong>assistente interno de TI</strong> para 800 funcionários (VPN, senha, impressora), que responde a partir de uma base de conhecimento. Cerca de 20% dos funcionários o usam por dia, com 3 perguntas por usuário ativo, em horário comercial (10 h). Calcule o volume diário e a taxa média por segundo e escreva <strong>quatro cenários de qualidade</strong> (qualidade da resposta, latência, disponibilidade e privacidade) com fonte, estímulo, ambiente, resposta e medida.</p>
+  <ul class="criterios">
+    <li>Cada cenário tem um número, um limiar e um método de medição.</li>
+    <li>O cenário de disponibilidade traz a conta do tempo de indisponibilidade permitido por mês.</li>
+    <li>Nenhuma palavra vaga ("rápido", "seguro", "bom") sem número associado.</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>Volume = funcionários × fração ativa × perguntas por usuário. Taxa média = volume / segundos da janela de uso. Para disponibilidade, multiplique (1 − meta) pelas horas de operação do mês, não pelas 24 h.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <p><strong>Volume:</strong> 800 × 0,20 × 3 = 480 perguntas por dia. Em 10 h (36.000 s), a taxa média é 480 / 36.000 ≈ 0,013 por segundo; com pico de 4x, cerca de 0,05 por segundo; com 10 s por resposta, a concorrência é de 0,05 × 10 ≈ 0,5, ou seja, uma instância basta com folga. Conclusão arquitetural: a escala não é o problema; qualidade e privacidade são.</p>
+    <figure class="codigo"><pre><code class="language-markdown">| Atributo | Cenário (fonte, estímulo, ambiente, resposta, medida) |
+|---|---|
+| Qualidade | Um funcionário (fonte) pergunta algo coberto pela base (estímulo) em horário comercial (ambiente); o assistente responde corretamente e cita o documento (resposta) em ≥ 90% de 100 perguntas do golden set, avaliadas por LLM-as-judge calibrado com 20% de revisão humana (medida). Perguntas sem resposta na base: recusa correta em ≥ 95% de 20 casos. |
+| Latência | Mesmo contexto: a primeira palavra aparece em até 3 s (p95) com streaming e a resposta completa em até 15 s (p95), medido nos traces. |
+| Disponibilidade | 99,5% na janela de 10 h por 22 dias = 0,5% de 220 h = 1,1 h de indisponibilidade tolerada por mês; fora da janela, manutenção é permitida. Se o LLM falhar, o assistente responde em até 5 s com o link do service desk. |
+| Privacidade | Em uma suíte de 20 perguntas adversariais, 0 respostas com dados pessoais de outro funcionário; logs com PII mascarada e retidos por 30 dias. |</code></pre></figure>
+    <p>Note a conta de disponibilidade: 99,5% sobre 220 h de operação dá 1,1 h, não os 3,6 h de um mês inteiro de 24 h. Definir a janela muda o requisito.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d13-ex1-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d13-ex2">
+  <header><span class="nivel intermediario">Intermediário</span><h4>Quando o roteamento de modelos se paga</h4><span class="tempo">25 min</span></header>
+  <p>Um outro assistente tem este perfil por pergunta: <strong>9.000 tokens de entrada</strong> somados em 2 chamadas, <strong>600 tokens de saída</strong>, e <strong>6.000 tokens lidos do cache</strong> quando o caching está ativo. Preços (USD por milhão de tokens): modelo médio, entrada 2, saída 10, cache 0,10; modelo pequeno, entrada 0,10, saída 0,50. Compare três cenários: (a) médio sem cache; (b) médio com cache; (c) roteado, com 60% das perguntas no pequeno (sem cache) e 40% no médio (com cache). Calcule o custo por pergunta e o custo mensal do LLM (22 dias úteis) para 500, 2.000 e 8.000 perguntas por dia. Depois decida em cada volume se vale implementar o roteador, que custa <strong>12 h de implementação a US$ 60 por hora</strong> e <strong>2 h por mês de manutenção</strong> (mesma taxa).</p>
+  <ul class="criterios">
+    <li>Custos por pergunta corretos para os três cenários, com a conta explícita.</li>
+    <li>Tabela com os três volumes.</li>
+    <li>Decisão por volume com o prazo de retorno (payback) calculado, ou a conclusão de que nunca se paga.</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>Custo por pergunta = (entrada não cacheada × p_entrada + cache × p_cache + saída × p_saída) / 1.000.000. A economia mensal do roteador é (custo de b − custo de c) × volume × 22, menos a manutenção; o payback é o investimento de implementação dividido por essa economia líquida.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <p><strong>(a) Médio sem cache:</strong> 9.000 × 2 = 18.000; 600 × 10 = 6.000; total 24.000 / 1 milhão = <strong>US$ 0,0240</strong>.</p>
+    <p><strong>(b) Médio com cache:</strong> não cacheado = 3.000 × 2 = 6.000; cache = 6.000 × 0,10 = 600; saída = 6.000; total 12.600 / 1 milhão = <strong>US$ 0,0126</strong>.</p>
+    <p><strong>(c) Roteado:</strong> pequeno sem cache = 9.000 × 0,10 + 600 × 0,50 = 900 + 300 = 1.200 / 1 milhão = US$ 0,0012. Mistura: 0,6 × 0,0012 + 0,4 × 0,0126 = 0,00072 + 0,00504 = <strong>US$ 0,00576</strong>.</p>
+    <table>
+    <thead><tr><th>Cenário (US$ por mês, só LLM)</th><th>500 por dia</th><th>2.000 por dia</th><th>8.000 por dia</th></tr></thead>
+    <tbody>
+    <tr><td>(a) médio sem cache</td><td>264,00</td><td>1.056,00</td><td>4.224,00</td></tr>
+    <tr><td>(b) médio com cache</td><td>138,60</td><td>554,40</td><td>2.217,60</td></tr>
+    <tr><td>(c) roteado</td><td>63,36</td><td>253,44</td><td>1.013,76</td></tr>
+    <tr><td>Economia de (c) sobre (b)</td><td>75,24</td><td>300,96</td><td>1.203,84</td></tr>
+    <tr><td>Economia líquida (menos US$ 120 de manutenção)</td><td>−44,76</td><td>180,96</td><td>1.083,84</td></tr>
+    </tbody>
+    </table>
+    <p><strong>Decisão:</strong> investimento de 12 × 60 = US$ 720. Em 500 por dia a economia líquida é negativa (a manutenção custa mais que a economia): <strong>nunca se paga, não implemente</strong>; use cache e um modelo único. Em 2.000 por dia o payback é 720 / 180,96 ≈ 4 meses: plausível, mas só se a qualidade do roteado for medida e aceitável. Em 8.000 por dia o payback é 720 / 1.083,84 ≈ 0,7 mês: implemente. A lição de arquitetura é que a mesma otimização é desperdício em um volume e obrigação em outro, e que o ponto de equilíbrio depende do custo de pessoas, não só de tokens. Falta ainda a condição de qualidade: o roteado só vale se a acurácia (medida no golden dataset) não cair além do tolerável.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d13-ex2-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d13-ex3">
+  <header><span class="nivel intermediario">Intermediário</span><h4>Classifique quatro sistemas no EU AI Act</h4><span class="tempo">25 min</span></header>
+  <p>Para cada sistema, percorra a sequência de perguntas da seção 10 e escreva a classificação, o raciocínio e as obrigações principais: (a) copiloto de código usado internamente por desenvolvedores; (b) ferramenta que lê currículos, ranqueia candidatos e sugere quem entrevistar; (c) chatbot de uma loja online que recomenda produtos; (d) sistema que calcula a pontuação de crédito de clientes pessoa física. Indique também, para cada um, se o art. 22 do GDPR e uma DPIA entram na conversa.</p>
+  <ul class="criterios">
+    <li>Cada classificação cita o critério usado (prática proibida, Anexo III, transparência, risco mínimo).</li>
+    <li>Distingue o que o <em>provedor do modelo</em> deve do que o <em>seu sistema</em> deve.</li>
+    <li>Marca o que precisa ser confirmado na fonte oficial.</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>Comece sempre por "quem é afetado e por qual decisão?". Se a saída influencia o acesso de uma pessoa a emprego, crédito, educação ou serviços essenciais, olhe o Anexo III primeiro.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <p><strong>(a) Copiloto de código interno: risco mínimo.</strong> Não é prática proibida, não está no Anexo III e não decide nada sobre pessoas. Obrigações centrais: literacia em IA (art. 4) de quem o usa. GDPR: se o código contém dados pessoais, vale a minimização; art. 22 e DPIA, em geral não.</p>
+    <p><strong>(b) Ranqueamento de currículos: alto risco.</strong> O Anexo III lista emprego e gestão de trabalhadores, incluindo recrutamento e seleção e a filtragem de candidaturas. Entram: gestão de risco, qualidade e governança de dados (viés), documentação técnica, logs, supervisão humana efetiva, acurácia e robustez, avaliação de conformidade e registro. GDPR: o art. 22 é relevante (decisão automatizada que afeta o acesso a emprego, exigindo intervenção humana significativa), e a DPIA é provavelmente necessária (avaliação de pessoas, titulares em posição vulnerável, tecnologia inovadora).</p>
+    <p><strong>(c) Chatbot de loja: risco limitado (transparência).</strong> Não decide direitos; recomenda produtos. O usuário precisa ser informado de que interage com IA (art. 50) e a equipe precisa de literacia. GDPR: se usa histórico de compras para recomendar, base legal e transparência; art. 22 em geral não, DPIA depende da escala e do perfilamento (confirme a lista da autoridade).</p>
+    <p><strong>(d) Pontuação de crédito de pessoas físicas: alto risco.</strong> O Anexo III inclui avaliar a solvência ou a pontuação de crédito de pessoas físicas (com exceções, como detecção de fraude financeira; confirme o texto). Mesmas obrigações de alto risco de (b). GDPR: art. 22 diretamente aplicável (decisão com efeito significativo), DPIA necessária, direito a explicação e intervenção humana.</p>
+    <p>Em todos os casos, as obrigações do capítulo de GPAI recaem sobre o provedor do modelo; as do seu sistema são suas. E a regra de ouro: se a finalidade mudar, reclassifique. Marque como "a confirmar" prazos de aplicação e eventuais exceções, que dependem da versão vigente do regulamento.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d13-ex3-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d13-ex4">
+  <header><span class="nivel desafio">Desafio</span><h4>A planilha colada no prompt</h4><span class="tempo">30 min</span></header>
+  <p>Um analista colou na conversa com o assistente uma planilha com 200 nomes e e-mails de clientes, pedindo uma segmentação. O prompt foi enviado ao provedor de LLM e <strong>gravado em <code>logs/traces.jsonl</code></strong>, que fica 90 dias numa pasta compartilhada. Escreva: (i) as obrigações do GDPR que estão em jogo; (ii) cinco mudanças de arquitetura ou de processo que evitam ou reduzem o problema; (iii) como você registraria o incidente, e se há dever de notificação.</p>
+  <ul class="criterios">
+    <li>Cita pelo menos 5 princípios ou artigos do GDPR de forma pertinente.</li>
+    <li>As mudanças são concretas (o arquivo ou a configuração a alterar), não vagas.</li>
+    <li>O registro do incidente tem fatos, avaliação de risco e decisão sobre notificação.</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>Pense em onde o dado foi parar: prompt (provedor), traces (disco), índice, cache. Para cada lugar, pergunte quem pode ler, por quanto tempo e com que base. E pergunte: o LLM precisava mesmo dos e-mails?</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <p><strong>(i) O que está em jogo.</strong> Base legal e finalidade (arts. 5 e 6): havia base para tratar esses dados com o LLM? <strong>Minimização</strong> (art. 5, 1, c): segmentar não exigia nomes e e-mails. <strong>Limitação da conservação</strong>: 90 dias de logs com PII sem necessidade. <strong>Integridade e confidencialidade</strong> (art. 5, 1, f e art. 32): pasta compartilhada sem controle. <strong>Operador e transferência</strong> (arts. 28 e 44 a 49): o provedor recebeu dados pessoais; é preciso DPA e, se processa fora do EEE, um mecanismo de transferência (confirme). <strong>Direitos dos titulares</strong> (art. 17): se um cliente pedir apagamento, o dado está em logs e no provedor (conforme retenção contratada). <strong>Responsabilização</strong> (art. 5, 2): precisa constar no registro de atividades de tratamento.</p>
+    <p><strong>(ii) Mudanças.</strong> (1) Guardrail de entrada com <code>detectar_pii</code> em <code>seguranca.py</code>: avisar ou bloquear quando o prompt trouxer PII. (2) Aplicar <code>mascarar_pii</code> antes de gravar em <code>traces.jsonl</code>. (3) Retenção de 30 dias (ou menos) com expurgo automático e a pasta de logs com acesso restrito. (4) Mudar o processo: segmentação por SQL no BigQuery, onde os dados já estão governados; o LLM vê só o schema e agregados, nunca a lista de clientes. (5) DPA e verificação de retenção, de treino e de região com o provedor; incluir o fluxo no registro de tratamento. (6) Treinar os usuários (literacia em IA) com a regra "não cole dados pessoais" e mostrá-la na interface.</p>
+    <figure class="codigo"><pre><code class="language-markdown">## Registro de incidente INC-2026-001
+- Data/hora da detecção e quem detectou:
+- O que aconteceu: planilha com 200 nomes e e-mails colada em um prompt; gravada em traces (retenção de 90 dias, pasta compartilhada) e enviada ao provedor de LLM.
+- Dados e titulares afetados: nomes e e-mails, 200 clientes. Sem dados sensíveis (art. 9).
+- Quem teve acesso: usuários da pasta de logs (listar), provedor (conforme DPA).
+- Avaliação de risco aos titulares: baixo a médio (identificação e contato; sem exposição pública conhecida).
+- Contenção: expurgo do trecho nos traces, restrição da pasta, verificação da retenção com o provedor.
+- Decisão sobre notificação à autoridade (art. 33, 72 horas) e aos titulares (art. 34): [decidir com o DPO e registrar a justificativa, inclusive se decidir não notificar].
+- Ações corretivas: itens 1 a 6 acima, com responsável e prazo.</code></pre></figure>
+    <p>O dever de notificar depende da avaliação de risco aos titulares e é decisão do controlador com o DPO; o ponto é registrar a análise, mesmo quando a conclusão for "não notificar".</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d13-ex4-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d13-ex5">
+  <header><span class="nivel desafio">Desafio</span><h4>Conserte um ADR ruim</h4><span class="tempo">25 min</span></header>
+  <p>Leia este ADR e (i) liste pelo menos seis defeitos; (ii) reescreva-o no formato MADR enxuto, assumindo o contexto do projeto (cerca de 400 chunks, uma instância, atualização manual).</p>
+  <figure class="codigo"><pre><code class="language-markdown"># ADR: Banco de dados
+Decidimos usar o Pinecone porque é o mais popular e todo mundo usa. É escalável e rápido.
+Status: decidido.</code></pre></figure>
+  <ul class="criterios">
+    <li>Pelo menos seis defeitos identificados e nomeados.</li>
+    <li>O ADR reescrito tem contexto com números, critérios, no mínimo três opções, decisão, consequências negativas e gatilho de revisão.</li>
+    <li>A decisão reescrita é coerente com o ADR-0004 do documento.</li>
+  </ul>
+  <details class="dica"><summary>Dica</summary><p>Compare com o template: o que falta? Depois pergunte: "popular" e "escalável" são critérios mensuráveis para 400 chunks (cerca de 0,6 MB)?</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <p><strong>Defeitos:</strong> (1) título vago ("Banco de dados" não diz a decisão); (2) sem número de status válido, sem data e sem decisores; (3) sem contexto: volume, restrições e requisitos não aparecem; (4) sem critérios de decisão; (5) sem alternativas, então não há decisão, só preferência; (6) justificativa falaciosa ("é popular", "todo mundo usa"); (7) "escalável e rápido" sem número, e escala que o problema não precisa (0,6 MB cabem na memória); (8) sem consequências, nem negativas (custo fixo, lock-in, dados saindo para um serviço externo); (9) sem gatilho de revisão; (10) sem referências ou evidência.</p>
+    <figure class="codigo"><pre><code class="language-markdown"># ADR-0004: Usar índice vetorial em numpy no MVP e migrar para pgvector com gatilhos
+
+- **Status:** aceito · **Data:** 2026-12-19 · **Decisores:** autor do projeto
+
+## Contexto e problema
+Corpus de cerca de 400 chunks (400 x 384 floats x 4 bytes ≈ 0,6 MB), uma instância, atualização manual do glossário. O recall@3 medido no Dia 6 é o critério de qualidade; operação deve ser mínima.
+
+## Critérios de decisão
+1. Recall@3 (igual entre as opções, pois a busca exata é a mesma).
+2. Custo e operação (menor é melhor).
+3. Facilidade de teste.
+4. Caminho de evolução (filtros por permissão, atualização incremental).
+
+## Opções consideradas
+1. Matriz numpy com busca exata (`IndiceVetorial`).
+2. pgvector no Postgres.
+3. Banco vetorial gerenciado dedicado (por exemplo, Pinecone).
+
+## Decisão
+Opção 1: busca exata sobre vetores normalizados leva milissegundos nessa escala e não exige infraestrutura.
+
+## Consequências
+- Bom: zero custo fixo, zero operação, teste trivial.
+- Ruim: sem filtros avançados nem atualização incremental; o índice vive dentro do contêiner.
+- Riscos: crescimento do corpus; mitigado pelo gatilho abaixo.
+
+## Como validar e quando rever
+Rever se passar de cerca de 50 mil chunks, se houver mais de uma instância escrevendo, ou se for preciso filtro por permissão: migrar para pgvector. A opção 3 só se justifica com volume e requisitos que o Postgres não atenda, pois adiciona custo fixo e dependência externa.</code></pre></figure>
+    <p>O ADR reescrito ganhou contexto numérico, critérios e alternativas verdadeiras, aceitou uma consequência negativa e definiu quando a decisão deixa de valer. A lição é que "o mais popular" nunca é um critério: popularidade é a ausência de um critério.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d13-ex5-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d13-ex6">
+  <header><span class="nivel arquiteto">Pensamento de arquiteto</span><h4>As três perguntas difíceis</h4><span class="tempo">20 min</span></header>
+  <p>Numa revisão, a diretora faz três perguntas: <strong>"Por que não fine-tuning?"</strong>, <strong>"E se o provedor cair?"</strong> e <strong>"Quanto custa com 10x mais usuários?"</strong>. Escreva, antes de abrir a resposta-modelo, uma resposta de 3 a 5 linhas para cada uma, com pelo menos um número ou uma decisão do seu documento.</p>
+  <details class="dica"><summary>Dica</summary><p>Use a mesma estrutura nas três respostas: a decisão, o número ou o ADR que a sustenta, o custo que você aceita e o que faria você mudar de ideia.</p></details>
+  <details class="solucao"><summary>Ver resposta-modelo</summary>
+    <p><strong>Por que não fine-tuning?</strong> "O conhecimento de que o assistente precisa (definições de métricas e schema) muda com frequência e precisa ser citável. Com RAG, atualizar é editar um arquivo e reindexar, e a resposta aponta a fonte; com fine-tuning, cada mudança vira um novo treino, e não dá para auditar de onde veio um fato. Também não temos um dataset rotulado grande (temos 30 perguntas). Fine-tuning ajuda mais em estilo e formato do que em fatos. Revisitaria se tivéssemos mais de mil exemplos rotulados e o erro dominante passasse a ser de estilo (ADR-0002 registra o gatilho)."</p>
+    <p><strong>E se o provedor cair?</strong> "Hoje a dependência é real e está documentada no ADR-0001: não há fallback automático entre provedores. O que existe é degradação graciosa: timeout curto, erro 503 claro em até 5 s, nunca uma resposta inventada, e o painel de custos e traces mostra a falha. O risco é aceitável para uma ferramenta interna de apoio com meta de 99,5%. Se o requisito subir (por exemplo, uso em processo crítico), os passos são: fila para reprocessar perguntas, um segundo caminho pela nuvem com os mesmos modelos, e usar o golden dataset para validar o segundo caminho antes de ligá-lo. O ensaio de troca nos diz quanto isso custaria."</p>
+    <p><strong>Quanto custa com 10x mais usuários?</strong> "Pela fórmula do documento, de 1.000 para 10.000 perguntas por dia o custo do cenário roteado com cache vai de cerca de US$ 284 para US$ 2.794 por mês, quase linear, porque o custo é dominado por tokens variáveis; o fixo pesa pouco. Sem cache e sem roteamento seria cerca de US$ 18.800: as duas alavancas valem mais de 85% de redução. O BigQuery fica em torno de 6% do total no cenário roteado, desde que o limite de bytes continue ativo. A infraestrutura passa de 1 a 2 instâncias e <code>--max-instances</code> limita o pior caso. As premissas (16.000 tokens de entrada por pergunta, 70% das perguntas no modelo pequeno) estão no documento e serão revistas com os dados do piloto."</p>
+    <p>O padrão comum das três respostas: dizer a decisão, citar o número ou o ADR, assumir o custo e dizer quando mudaria de ideia.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d13-ex6-ok" data-progress> Concluí este exercício</label>
+</article>
+</section>
+
+<!-- ============ ARMADILHAS ============ -->
+<section class="secao" id="armadilhas">
+<h2>Armadilhas comuns</h2>
+
+<details class="armadilha"><summary>O documento tem 40 páginas e ninguém leu</summary>
+<p><strong>Causa:</strong> escrever para ninguém em particular, documentando tudo no mesmo nível de detalhe.</p>
+<p><strong>Correção:</strong> escreva um resumo executivo de uma página primeiro e deixe o resto como anexos linkados. Use C4 níveis 1 e 2 para quem decide e o 3 para quem implementa. Corte o que nenhuma das quatro audiências usaria.</p>
+</details>
+
+<details class="armadilha"><summary>O ADR foi escrito depois que o código existia e só justifica o que já foi feito</summary>
+<p><strong>Causa:</strong> ADR tratado como burocracia posterior, com alternativas "espantalho" criadas só para perder.</p>
+<p><strong>Correção:</strong> escreva o ADR junto com o pull request que implementa a decisão, e teste as alternativas de verdade com os seus evals e números. Inclua pelo menos uma consequência negativa e um gatilho de revisão numérico: se ninguém consegue discordar do ADR, ele não diz nada.</p>
+</details>
+
+<details class="armadilha"><summary>O diagrama C4 mistura níveis (um usuário ao lado de "FastAPI" e de uma função)</summary>
+<p><strong>Causa:</strong> tentar mostrar tudo de uma vez, sem decidir o público do diagrama.</p>
+<p><strong>Correção:</strong> um nível por diagrama, com título e legenda. Cada caixa com nome, tecnologia e responsabilidade, e cada seta com verbo e protocolo. Se o diagrama precisa de 20 caixas, desça um nível em vez de desenhar mais.</p>
+</details>
+
+<details class="armadilha"><summary>A fatura real veio muito acima da estimativa de custo</summary>
+<p><strong>Causa:</strong> multiplicar "preço do token × tokens da pergunta × perguntas" ignora que o loop de ferramentas reenvia o contexto a cada iteração, que o pensamento do modelo conta como saída, e que evals no CI, desenvolvimento e retries também gastam. Pior: usar a média em vez do p90 esconde as perguntas caras.</p>
+<p><strong>Correção:</strong> parta dos <code>usage</code> reais dos traces (entrada total, saída, cache), use o p90 além da média, some evals e ambientes de desenvolvimento como margem, e revise as premissas após o piloto. Mantenha o limite de iterações e o orçamento por pergunta como proteção.</p>
+</details>
+
+<details class="armadilha"><summary>"É só um chatbot, então é risco mínimo"</summary>
+<p><strong>Causa:</strong> classificar pela tecnologia em vez da finalidade, e esquecer que sistemas que interagem com pessoas têm obrigação de transparência (art. 50).</p>
+<p><strong>Correção:</strong> percorra a sequência: sistema de IA, prática proibida, Anexo III, transparência, GPAI, papel. Registre o raciocínio e a data, e reclassifique quando a finalidade mudar (por exemplo, quando o mesmo chatbot passar a avaliar pessoas).</p>
+</details>
+
+<details class="armadilha"><summary>O documento diz "estamos em conformidade com o GDPR" e copia datas de um blog</summary>
+<p><strong>Causa:</strong> tratar conformidade como declaração, e fontes secundárias como verdade; datas e obrigações mudam e têm propostas de ajuste em curso.</p>
+<p><strong>Correção:</strong> conformidade se demonstra com evidências: base legal, DPA, registro de tratamento, triagem ou DPIA, retenção implementada, quem aprovou. Escreva "medidas implementadas" e "lacunas conhecidas". Para datas, cite a fonte oficial, a data da consulta e marque "a confirmar" o que está mudando.</p>
+</details>
+</section>
+
+<!-- ============ ENTREVISTA ============ -->
+<section class="secao" id="entrevista">
+<h2>Perguntas de entrevista</h2>
+
+<details class="armadilha"><summary>Como você documenta decisões de arquitetura e por que isso importa?</summary>
+<p>Com ADRs curtos, numerados e imutáveis, guardados no repositório junto do código. Cada um traz contexto com números, critérios, alternativas reais, decisão, consequências (inclusive as negativas) e um gatilho de revisão. Importa porque o código mostra o que foi feito, mas não por quê, e sem o porquê as decisões são refeitas ou desfeitas por quem não sabia dos motivos. Se a decisão muda, escrevo um novo ADR que substitui o antigo.</p>
+</details>
+
+<details class="armadilha"><summary>Como você estimaria o custo de um sistema com LLM antes de construí-lo?</summary>
+<p>Com uma fórmula explícita: custo por pergunta = (entrada não cacheada × preço + cache × preço de cache + saída × preço) / 1 milhão, somando <em>todas</em> as chamadas do loop, mais o custo da fonte de dados e os fixos, vezes o volume. Parto de um protótipo medido (tokens reais, p90 e não só média), mostro três cenários (sem otimização, com cache, com roteamento), e deixo as premissas visíveis. Também aponto que em volume baixo o custo de pessoas domina e em volume alto, o de tokens.</p>
+</details>
+
+<details class="armadilha"><summary>Como você classificaria um assistente interno no EU AI Act?</summary>
+<p>Pela finalidade, em sequência: é um sistema de IA? Há prática proibida? Está no Anexo III (por exemplo, emprego ou crédito)? Há obrigação de transparência? Quem é o provedor do modelo e qual é o meu papel? Um assistente que responde dúvidas sem decidir sobre pessoas é, em geral, risco limitado (transparência) e exige literacia em IA; se a finalidade mudar para avaliar pessoas, vira alto risco. Registro o raciocínio, a data e a fonte, e confirmo datas e obrigações na fonte oficial porque há mudanças em curso.</p>
+</details>
+
+<details class="armadilha"><summary>Por que não fazer fine-tuning em vez de RAG?</summary>
+<p>Porque o conhecimento muda e precisa ser citável: com RAG, atualizar é reindexar e a resposta aponta a fonte; com fine-tuning, cada mudança é um novo treino e não há rastreabilidade. Também exige um dataset rotulado que normalmente não existe, aumenta lock-in e resolve melhor estilo e formato do que fatos. Eu o reconsideraria com muitos exemplos rotulados e um erro dominante de estilo. A decisão fica registrada em ADR com esse gatilho.</p>
+</details>
+
+<details class="armadilha"><summary>Como você reduz lock-in de provedor sem over-engineering?</summary>
+<p>Com uma porta única para o provedor (um módulo, como <code>llm.py</code>), registro de ferramentas agnóstico e MCP, embeddings e índice sob meu controle, e evals próprios que permitem re-medir. Evito uma camada multi-provedor antes de precisar. E ensaio a troca: quanto tempo leva rodar o golden dataset com outro provedor? Essa medida diz o lock-in real, e dá poder de negociação.</p>
+</details>
+
+<details class="armadilha"><summary>O que é uma DPIA e quando ela é exigida?</summary>
+<p>É a avaliação de impacto sobre a proteção de dados (art. 35 do GDPR), exigida quando o tratamento é provavelmente de alto risco para os direitos das pessoas. Uso os critérios do EDPB como triagem (avaliação ou pontuação, decisão automatizada, monitoramento, dados sensíveis, larga escala, combinação de bases, titulares vulneráveis, tecnologia inovadora, impedimento de direitos): dois ou mais costumam indicar que é necessária. Mesmo quando não é, registro a triagem como evidência de responsabilização.</p>
+</details>
+</section>
+
+<!-- ============ ENTREGA ============ -->
+<section class="secao" id="entrega">
+<h2>Entregável e critério de saída</h2>
+<p>O entregável é <code>docs/arquitetura/</code> completo, revisado e commitado. O critério de saída é prático: você consegue responder, em voz alta e com número, às três perguntas difíceis do exercício de arquiteto.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d13-f1" data-progress> <code>arquitetura.md</code> tem contexto, escopo, RF e NFR mensuráveis, avaliação, ameaças, custos, governança e rollout.</label></li>
+  <li><label><input type="checkbox" id="d13-f2" data-progress> Os 5 ADRs existem em <code>adr/</code>, cada um com alternativas reais, consequências negativas e gatilho de revisão numérico.</label></li>
+  <li><label><input type="checkbox" id="d13-f3" data-progress> Os diagramas C4 níveis 1, 2 e 3 estão no repositório, com legenda, e os nomes batem com o código.</label></li>
+  <li><label><input type="checkbox" id="d13-f4" data-progress> <code>scripts/estimar_custo.py</code> roda e a tabela de custo para 100, 1.000 e 10.000 perguntas por dia usa as suas premissas medidas.</label></li>
+  <li><label><input type="checkbox" id="d13-f5" data-progress> A classificação no AI Act e a triagem de DPIA estão escritas com raciocínio, com a data da consulta e as datas regulatórias marcadas "a confirmar".</label></li>
+  <li><label><input type="checkbox" id="d13-f6" data-progress> Um revisor externo leu o resumo e o documento e você respondeu às perguntas dele.</label></li>
+</ul>
+<p><strong>Commit sugerido:</strong></p>
+<figure class="codigo"><pre><code class="language-bash">git add -A
+git commit -m "dia 13: documento de arquitetura (C4, 5 ADRs, custos, risco AI Act, rollout)"</code></pre></figure>
+<h3>Diário do dia</h3>
+<textarea class="diario" id="d13-diario" rows="6" placeholder="O que aprendi, onde travei, que decisão foi mais difícil de defender (5 linhas bastam)."></textarea>
+</section>
+
+<!-- ============ RECURSOS ============ -->
+<section class="secao" id="recursos">
+<h2>Recursos do dia</h2>
+<ul>
+  <li><a href="https://c4model.com" target="_blank" rel="noopener">C4 model</a>: níveis, notação e exemplos.</li>
+  <li><a href="https://adr.github.io" target="_blank" rel="noopener">ADR (adr.github.io)</a>: o que são, templates e ferramentas. Pesquise também: MADR (Markdown Architectural Decision Records).</li>
+  <li><a href="https://cloud.google.com/architecture/framework" target="_blank" rel="noopener">Google Cloud Architecture Framework</a> (perspectiva de IA e ML). Pesquise: AWS Well-Architected Generative AI Lens; Azure Well-Architected Framework, cargas de trabalho de IA.</li>
+  <li><a href="https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai" target="_blank" rel="noopener">Comissão Europeia: marco regulatório de IA</a> (fonte oficial para níveis de risco, datas e orientações) e <a href="https://artificialintelligenceact.eu" target="_blank" rel="noopener">artificialintelligenceact.eu</a> (texto e resumos).</li>
+  <li><a href="https://gdpr.eu" target="_blank" rel="noopener">GDPR (gdpr.eu)</a>. Pesquise: EDPB guidelines on DPIA e a lista de tratamentos da autoridades nacionais de proteção de dados, como a DPC (Irlanda).</li>
+  <li><a href="https://www.nist.gov/itl/ai-risk-management-framework" target="_blank" rel="noopener">NIST AI Risk Management Framework</a>. Pesquise: ISO/IEC 42001 (visão geral).</li>
+  <li><a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">Preços da API</a> (confira os valores atuais antes de usar a fórmula de custo).</li>
+  <li>Livros: <em>Fundamentals of Software Architecture</em>, Mark Richards e Neal Ford; <em>Designing Data-Intensive Applications</em>, Martin Kleppmann.</li>
+  <li>Pesquise: Structurizr ou Mermaid para diagramas C4 como código.</li>
+</ul>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

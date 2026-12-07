@@ -1,0 +1,29 @@
+# Versões pessoais: ficam só no computador, nunca vão para o GitHub
+*.pessoal.md
+
+# Segredos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Artefatos de ferramentas e do sistema
+.claude/
+.playwright-mcp/
+.vscode/
+*.log
+Thumbs.db
+.DS_Store
+
+# Lista local de termos privados usada pelo validador (nunca publicar)
+estudo/ferramentas/termos_privados.txt

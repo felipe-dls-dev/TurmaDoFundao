@@ -1,0 +1,1264 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dia 07 · Consolidação e ML clássico</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="dia-07" data-dia="7" data-titulo="Consolidação e ML clássico" data-tema="Revisar a semana 1 e construir um detector de anomalias que vence um LLM no que ele faz melhor" data-data="Dom 13/12" data-horas="5h30">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Dia 7 · Dom 13/12 · 5h30</p>
+  <h1>Consolidação e ML clássico: detecção de anomalias na receita</h1>
+  <p class="dia-tema">Revisar a semana 1 e construir um detector de anomalias que vence um LLM no que ele faz melhor.</p>
+</header>
+
+<!-- ============ OBJETIVO ============ -->
+<section class="secao" id="objetivo">
+<h2>Objetivo do dia</h2>
+<p>Hoje você faz duas coisas que parecem desconexas e se encontram no fim. Primeiro, para e arruma a casa: README, diagrama, dívida técnica, <code>ruff</code> e <code>pytest</code> limpos. Um arquiteto que não consegue explicar o que já construiu não consegue projetar o próximo passo. Segundo, aprende o essencial de machine learning clássico e constrói <code>anomalias.py</code>, um detector de dias anômalos na receita diária. Ele não usa LLM nenhum: é estatística robusta (mediana e MAD, ajustada por dia da semana) mais <code>IsolationForest</code>, validado por injeção de anomalias conhecidas. Amanhã ele vira a ferramenta <code>detectar_anomalia</code> do agente investigador.</p>
+<p>A lição de arquitetura é a mais importante da semana: nem todo problema de IA é um problema de LLM. Para dados tabulares e numéricos, um modelo clássico costuma ser mais barato, mais rápido, determinístico e mais fácil de testar. O LLM entra onde há linguagem: interpretar a pergunta e explicar o resultado.</p>
+<h3>Ao fim do dia você...</h3>
+<ul class="ao-fim">
+  <li>✅ Tem o projeto revisado: <code>uv run ruff check .</code> e <code>uv run pytest -q</code> passam, o README descreve a arquitetura com um diagrama e a dívida técnica está listada.</li>
+  <li>✅ Explica, com tabela, quando usaria um modelo clássico em vez de um LLM (e quando o contrário).</li>
+  <li>✅ Tem <code>src/assistente/anomalias.py</code> com <code>detectar_anomalia(serie, metodo, limiar)</code> e testes que provam, com anomalias injetadas, que ele acha o que deve achar.</li>
+  <li>✅ Sabe medir um detector sem rótulos: precisão, revocação e o efeito do limiar, e sabe por que o dataset <code>thelook</code> sozinho não basta para validar.</li>
+</ul>
+<p><strong>Pré-requisitos:</strong> projeto dos Dias 1 a 6 (principalmente <code>bq.py</code> do Dia 3, que a consulta da série usa). Os testes e o script de avaliação rodam offline, sem BigQuery e sem API. <strong>Horas:</strong> 5h30 (revisão 2h, ML essencial 2h, prática 1h30).</p>
+</section>
+
+<!-- ============ AGENDA ============ -->
+<section class="secao" id="agenda">
+<h2>Agenda do dia</h2>
+<ol class="agenda">
+  <li><span class="hora">2h00</span><div><strong>Revisão da semana 1</strong><p>README, diagrama da arquitetura, lista de dívida técnica, <code>ruff</code> e <code>pytest</code> limpos, recuperar o que atrasou (use a regra dos 45 minutos do plano).</p></div></li>
+  <li><span class="hora">2h00</span><div><strong>ML essencial (teoria)</strong><p>Machine Learning Crash Course do Google (regressão, classificação, métricas) e a teoria desta página: supervisionado vs não supervisionado, overfitting, baseline, precisão e revocação, ML clássico vs LLM.</p></div></li>
+  <li><span class="hora">1h30</span><div><strong>Prática: <code>anomalias.py</code></strong><p>Escrever o detector, os testes com anomalias injetadas, rodar o script de avaliação, consultar a série real no BigQuery e validar por injeção.</p></div></li>
+  <li><span class="hora">opcional</span><div><strong>Extra</strong><p>Post sobre a semana 1 (só se sobrar energia) e o gráfico com matplotlib.</p></div></li>
+</ol>
+</section>
+
+<!-- ============ TEORIA ============ -->
+<section class="secao" id="teoria">
+<h2>Teoria</h2>
+
+<h3>1. Revisão: o que a semana 1 construiu e o que ficou devendo</h3>
+<p>Em seis dias você montou uma cadeia completa: chamada ao LLM com custo medido (Dia 1), API com saída estruturada (Dia 2), text-to-SQL com tool use e SQL protegido (Dia 3), avaliação por execução (Dia 4) e RAG com glossário e schema (Dias 5 e 6). Antes de empilhar agentes em cima disso, vale uma auditoria honesta. Um bom roteiro de revisão tem cinco perguntas:</p>
+<ul>
+  <li><strong>Alguém de fora consegue rodar?</strong> O README responde: o que é o projeto, diagrama, pré-requisitos, comandos exatos (<code>uv sync</code>, <code>uv run pytest</code>, <code>uv run uvicorn ...</code>), variáveis de ambiente (<code>.env.example</code>), quanto custa rodar os evals.</li>
+  <li><strong>Os testes passam sem rede e sem dinheiro?</strong> Todo teste que fala com a API ou com o BigQuery deve usar um falso (você fez isso nos Dias 2 e 3).</li>
+  <li><strong>Os números estão registrados?</strong> Acurácia dos evals por versão de prompt, custo por pergunta, antes e depois do RAG. Se não está escrito, não aconteceu.</li>
+  <li><strong>Onde está a dívida técnica?</strong> Constantes duplicadas, funções longas, erros engolidos, prompts sem versão, teste que você pulou "só hoje". Liste, priorize e não corrija tudo: a dívida que bloqueia o Dia 8 vem primeiro.</li>
+  <li><strong>Segredos e custos estão sob controle?</strong> <code>.env</code> no <code>.gitignore</code>, limite de gastos no Console da API, alerta de orçamento no GCP, <code>BQ_MAX_BYTES</code> ativo.</li>
+</ul>
+<p>O estado da arquitetura ao fim da semana 1, para o diagrama do README:</p>
+<pre class="diagrama">Usuário ──► API (FastAPI)  /interpretar  /perguntar
+              │
+              ▼
+        agente_sql.py  (loop de tool use escrito à mão)
+              │
+              ├──► llm.py ───────────► API do LLM (custo, tokens, latência medidos)
+              │
+              └──► ferramentas.py (registry)
+                      ├─ executar_sql_seguro ──► bq.py ──► BigQuery (dry-run, limite de bytes)
+                      └─ buscar_definicoes  ──► rag/ ──► índice vetorial (glossário + schema)
+
+        evals/ (golden dataset, execution accuracy)      tests/ (LLM e BigQuery falsos)</pre>
+<p>Para a qualidade do código, duas ferramentas resolvem a maior parte: <code>pytest</code> (já em uso) e o <code>ruff</code>, que faz linter e formatador. O conjunto de regras padrão do <code>ruff</code> cresce a cada versão, então a primeira execução num projeto antigo pode listar surpresas. Trate cada achado: corrija, ou silencie com <code># noqa: CÓDIGO</code> e um comentário dizendo por quê. Silenciar sem justificativa é dívida nova.</p>
+
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p>A revisão de hoje é o equivalente a documentar o modelo de dados e o lineage antes de entregar um dashboard: o que alimenta o quê, quem é dono de cada métrica, como reconstruir. A diferença é que aqui o "modelo de dados" inclui prompts, custos e avaliações.</p></aside>
+
+<h3>2. Machine learning em uma página</h3>
+<p>Machine learning é ajustar uma função a partir de exemplos em vez de escrevê-la à mão. O vocabulário mínimo:</p>
+<ul>
+  <li><strong>Aprendizado supervisionado:</strong> você tem exemplos com a resposta (rótulo). Classificação prevê uma categoria (o cliente vai cancelar? sim ou não). Regressão prevê um número (quanto este pedido vale?). A pergunta de ouro é "onde vou conseguir os rótulos?".</li>
+  <li><strong>Aprendizado não supervisionado:</strong> não há rótulo. O modelo procura estrutura: grupos parecidos (clusterização), pontos fora do padrão (detecção de anomalias), compressão de variáveis. É o caso do nosso problema: ninguém marcou os dias "ruins" da receita.</li>
+  <li><strong>Overfitting:</strong> o modelo decora o treino e falha em dado novo. Sintoma clássico: acerto de 99% no treino e 70% no teste. Remédio: separar teste, simplificar o modelo, ter mais dados.</li>
+  <li><strong>Baseline:</strong> a solução boba contra a qual você compara. Prever "amanhã = mesma coisa que hoje" ou "mediana do dia da semana" é um baseline. Se o modelo sofisticado não ganha do baseline, você não tem um modelo, tem complexidade.</li>
+  <li><strong>Vazamento (leakage):</strong> informação do futuro entrando no treino. Em séries temporais, nunca embaralhe: treine no passado e teste no futuro. Embaralhar faz o modelo "ver" dias vizinhos do dia que ele vai prever.</li>
+</ul>
+<p>Repare que a nossa solução de hoje é, ao mesmo tempo, estatística e ML: a mediana por dia da semana é um modelo de uma linha (o "esperado"), e o desvio em relação a ele é o sinal. Muitos problemas de dados resolvem-se assim, e é por isso que o baseline vem primeiro.</p>
+
+<h3>3. Métricas: o que "acertar" quer dizer</h3>
+<p>Para classificação (e detecção de anomalia é classificação de cada dia em normal ou anômalo), acertar tem duas faces que se opõem:</p>
+<table>
+<thead><tr><th>Métrica</th><th>Pergunta que responde</th><th>No detector de receita</th></tr></thead>
+<tbody>
+<tr><td><strong>Precisão</strong></td><td>Dos alertas que disparei, quantos eram reais?</td><td>Baixa precisão = alerta falso toda semana; o time para de olhar.</td></tr>
+<tr><td><strong>Revocação (recall)</strong></td><td>Das anomalias reais, quantas eu peguei?</td><td>Baixa revocação = a queda de 30% passou batida.</td></tr>
+<tr><td><strong>F1</strong></td><td>Média harmônica das duas</td><td>Resumo útil, mas esconde qual erro você prefere.</td></tr>
+</tbody>
+</table>
+<p>Elas trocam de lugar quando você mexe no limiar: limiar baixo dispara mais alertas (revocação sobe, precisão cai); limiar alto dispara menos (precisão sobe, revocação cai). Não existe limiar "certo" sem saber o custo de cada erro. Para receita, uma anomalia perdida costuma custar mais que um alerta falso, então vale tolerar alguma precisão menor, mas só até o ponto em que o time ainda confia no alerta.</p>
+<p>Para regressão (previsão de um número), as métricas são erros: MAE (erro absoluto médio, na unidade do dado), RMSE (pune mais os erros grandes) e MAPE (erro percentual, ruim perto de zero). Sempre compare com o baseline: um MAPE de 12% parece bom até você descobrir que "mediana do dia da semana" já dá 11%.</p>
+
+<h3>4. Quando o ML clássico vence um LLM (e quando perde)</h3>
+<p>Depois de uma semana construindo sobre LLMs, é fácil ver tudo como prompt. Resista. A pergunta de arquiteto é: <em>qual é a ferramenta mais simples, barata e confiável que resolve esta tarefa?</em></p>
+<table>
+<thead><tr><th>Critério</th><th>ML clássico (estatística, árvores, IsolationForest)</th><th>LLM</th></tr></thead>
+<tbody>
+<tr><td>Tipo de dado</td><td>Tabelas, números, séries temporais</td><td>Texto, documentos, linguagem ambígua</td></tr>
+<tr><td>Custo por 1 milhão de previsões</td><td>Centavos de CPU (já treinado, é aritmética)</td><td>Centenas a milhares de dólares em tokens, dependendo do tamanho do prompt</td></tr>
+<tr><td>Latência</td><td>Milissegundos</td><td>Segundos</td></tr>
+<tr><td>Determinismo</td><td>Mesma entrada, mesma saída (com semente fixa)</td><td>Varia entre execuções</td></tr>
+<tr><td>Testabilidade</td><td>Teste unitário exato</td><td>Eval estatístico</td></tr>
+<tr><td>Dados de treino</td><td>Precisa de histórico (ou de nenhum, na estatística)</td><td>Funciona com zero ou poucos exemplos</td></tr>
+<tr><td>Explicabilidade</td><td>"O valor foi 4,8 desvios abaixo do esperado"</td><td>Explicação em linguagem natural, sem garantia de fidelidade</td></tr>
+<tr><td>Flexibilidade</td><td>Resolve só a tarefa para a qual foi feito</td><td>Muda de tarefa trocando o prompt</td></tr>
+</tbody>
+</table>
+<p>O LLM vence quando a entrada é linguagem não estruturada, quando não há dado rotulado, quando a tarefa muda toda semana ou quando o resultado precisa ser comunicado em prosa. O modelo clássico vence em tabular, previsão, anomalia, classificação em alto volume e qualquer lugar onde custo, latência ou reprodutibilidade importem. O padrão mais forte é o híbrido: <strong>o modelo clássico mede, o LLM comunica</strong>. É exatamente a arquitetura do Dia 8: <code>detectar_anomalia</code> acha o dia, o agente descobre por quê e escreve o relatório.</p>
+<p>Um teste rápido de cabeça: se você consegue escrever a regra em SQL ou em uma fórmula de planilha, comece por ela. Se precisa de aprendizado, comece por um modelo clássico com baseline. Só suba para LLM quando a entrada for texto ou a tarefa for aberta.</p>
+
+<h3>5. Anomalias: por que a média e o desvio padrão falham</h3>
+<p>Uma anomalia pontual é um dia que foge do padrão dos demais. A ideia mais direta é o z-score: quantos desvios padrão o valor está longe da média, <code>z = (x - média) / desvio</code>, e marcar quem passa de 3. O problema é que a própria anomalia contamina a média e o desvio que deveriam detectá-la. Isso se chama efeito de mascaramento, e o exemplo abaixo mostra um dia com receita despencando para 40% do normal que o z-score clássico <em>não</em> marca (|z| &lt; 3).</p>
+<p>A saída é trocar as estatísticas por versões robustas: a <strong>mediana</strong> no lugar da média e o <strong>MAD</strong> (<em>median absolute deviation</em>, mediana dos desvios absolutos em relação à mediana) no lugar do desvio padrão. Como a mediana ignora o tamanho dos extremos, um ou dois dias absurdos quase não mexem nelas. O z-score robusto (ou "z modificado") é:</p>
+<pre class="diagrama">escore = 0,6745 × (x − mediana) / MAD
+
+0,6745 = quantil 75% da normal padrão. Para dados aproximadamente normais, MAD ≈ 0,6745 × desvio,
+então o escore fica na mesma escala de um z-score comum. Limiar clássico: |escore| &gt; 3,5
+(sugestão de Iglewicz e Hoaglin, 1993).</pre>
+<p>Na prática, o MAD tem um caso de borda: se mais da metade dos valores é idêntica, o MAD é zero e a divisão explode. O código de hoje trata isso com um piso minúsculo, o que faz qualquer desvio numa série perfeitamente constante virar um escore enorme, comportamento correto nesse caso.</p>
+
+<h3>6. Sazonalidade: compare segunda com segunda</h3>
+<p>Receita de varejo tem ritmo semanal: domingo é fraco, sexta é forte. Se você compara cada dia com a mediana geral, todo domingo parece uma queda e as quedas reais de dias fortes ficam escondidas dentro da variação normal. A anomalia deixa de ser "valor alto ou baixo" e passa a ser <em>valor alto ou baixo para aquele dia da semana</em>. Isso se chama anomalia contextual.</p>
+<p>A correção é simples: o "esperado" de uma segunda-feira é a mediana das segundas-feiras. O detector de hoje faz exatamente isso e mede a dispersão como o MAD dos desvios <em>relativos</em> ao esperado, juntando todos os dias da semana. Por que agrupar? Com 12 semanas há só 12 pontos por dia da semana, e um MAD calculado em 12 pontos é ruidoso. Agrupar os desvios relativos dá 84 pontos para estimar a dispersão. Você mede essa diferença no exercício 3: o MAD por dia da semana gera quase um falso positivo por série limpa, o agrupado cerca de um a cada cinco séries.</p>
+<p>Limitações que você precisa conhecer: a mediana por dia da semana é estática, então <strong>tendência</strong> (crescimento contínuo) faz as pontas da janela parecerem anômalas; <strong>feriados e promoções</strong> (Black Friday, Natal) são sazonalidade anual que 4 a 12 semanas de histórico não enxergam; e o dia de hoje costuma estar incompleto. Para tendência, a evolução natural é uma mediana móvel das últimas semanas; para sazonalidade anual, modelos de decomposição (pesquise: STL, Prophet). Comece simples, meça e só então complique.</p>
+
+<h3>7. IsolationForest: isolar em vez de descrever</h3>
+<p>O <code>IsolationForest</code> do scikit-learn parte de uma ideia diferente: em vez de modelar o que é normal, mede o quão <em>fácil é isolar</em> cada ponto. Ele sorteia cortes aleatórios nas variáveis; um ponto estranho, longe da nuvem, é separado dos outros com poucos cortes, enquanto um ponto típico exige muitos. O número médio de cortes vira um escore de anomalia (aqui, entre 0 e 1, maior significa mais estranho). Em termos de uso, três pontos importam:</p>
+<ul>
+  <li><strong>Funciona sem distribuição assumida.</strong> Não exige normalidade nem um limiar estatístico interpretável.</li>
+  <li><strong>O parâmetro <code>contamination</code> é um palpite seu.</strong> Ele define que fração dos pontos será marcada. Se você diz 5%, o modelo marca 5% dos dias <em>mesmo numa série sem nenhuma anomalia</em>. Isso é o oposto do MAD, em que a série limpa gera zero ou quase zero alertas. O teste <code>test_isolation_forest_sempre_marca_a_fracao_pedida...</code> prova esse comportamento.</li>
+  <li><strong>Brilha com várias variáveis ao mesmo tempo.</strong> Numa única série de receita ele faz pouco mais que cortar a cauda da distribuição, e o MAD é mais explicável. A vantagem real aparece quando a anomalia só existe na <em>combinação</em> de métricas, como pedidos caindo e ticket médio subindo de modo que a receita não se mexe. No exercício 4 você constrói esse caso.</li>
+</ul>
+<table>
+<thead><tr><th></th><th>MAD sazonal</th><th>IsolationForest</th></tr></thead>
+<tbody>
+<tr><td>Interpretação</td><td>"3,8 desvios abaixo do esperado de segunda"</td><td>"Escore 0,71", sem unidade intuitiva</td></tr>
+<tr><td>Série sem anomalias</td><td>Quase nenhum alerta</td><td>Sempre marca a fração de <code>contamination</code></td></tr>
+<tr><td>Ajuste</td><td>Limiar (com sentido estatístico)</td><td>Fração esperada de anomalias (palpite)</td></tr>
+<tr><td>Várias métricas</td><td>Uma série por vez</td><td>Multivariado nativo</td></tr>
+<tr><td>Reprodutibilidade</td><td>Total</td><td>Com <code>random_state</code> fixo</td></tr>
+</tbody>
+</table>
+
+<h3>8. Como saber se o detector presta: injetar anomalias</h3>
+<p>Detecção de anomalias é não supervisionada, então não há gabarito. Como medir precisão e revocação sem rótulos? <strong>Você fabrica o gabarito.</strong> Pega uma série, altera dias escolhidos por você (multiplica por 0,5, por 1,6...) e confere se o detector os acha. Como você sabe quais dias mexeu, pode calcular precisão e revocação e ver como elas mudam com o limiar e com a magnitude da anomalia. É o mesmo princípio de um teste de regressão: você injeta o defeito conhecido.</p>
+<p>Aqui entra uma limitação específica do nosso dataset. O <code>thelook_ecommerce</code> é <strong>sintético</strong>: a receita diária dele foi gerada por simulação e pode simplesmente não ter quedas dramáticas. Se você rodar o detector e ele disser "nenhuma anomalia", isso é um <em>resultado válido</em>, não um bug, e o agente de amanhã precisa saber responder "não há anomalia" sem inventar uma. Por isso a validação tem duas camadas: (1) série sintética criada por você, onde você controla a verdade; (2) a série real do BigQuery com anomalias injetadas por cima, para ver se o detector funciona no ruído real e não só no ruído que você inventou.</p>
+<p>Duas ressalvas de honestidade. Anomalias injetadas costumam ser mais fáceis de achar do que as reais (são limpas, de um dia só, com magnitude conhecida), então os números do teste são um teto otimista. E, na série real, qualquer anomalia <em>natural</em> que o detector encontrar vai contar como falso positivo no cálculo, porque você só injetou as suas. Leia as datas antes de concluir que a precisão é baixa.</p>
+
+<h3>9. Da função à ferramenta de agente</h3>
+<p>Uma ferramenta de agente tem um contrato diferente de uma função Python: entra um dicionário de argumentos, sai <em>texto</em> (JSON, no nosso registry), e o texto precisa ser curto e útil para um modelo ler. Amanhã o registro receberá <code>detectar_anomalia</code>, que chama <code>carregar_serie_receita</code>, roda o detector e devolve as dez anomalias mais fortes em JSON. A divisão de hoje já prepara isso: <code>anomalias.py</code> é puro (recebe uma <code>pd.Series</code>, devolve objetos <code>Anomalia</code>, sem I/O), e a leitura do BigQuery fica numa função à parte com import tardio. Assim o detector se testa em milissegundos e continua testável quando o BigQuery está fora do ar.</p>
+</section>
+
+<!-- ============ EXEMPLOS ============ -->
+<section class="secao" id="exemplos">
+<h2>Exemplos comentados</h2>
+
+<h3>Exemplo 1: o mascaramento do z-score clássico</h3>
+<p>Dez segundas-feiras de receita (em R$ mil), uma delas derrubada para 40. Rode e compare.</p>
+<figure class="codigo"><pre><code class="language-python">import numpy as np
+
+# Receita diária (em R$ mil) de 10 segundas-feiras. A de índice 8 despencou.
+valores = np.array([100, 102, 98, 101, 99, 103, 97, 100, 40, 101], dtype=float)
+
+# z-score clássico: média e desvio padrão
+media, desvio = valores.mean(), valores.std(ddof=1)
+z_classico = (valores - media) / desvio
+
+# z-score robusto: mediana e MAD (mediana dos desvios absolutos)
+mediana = np.median(valores)
+mad = np.median(np.abs(valores - mediana))
+z_robusto = 0.6745 * (valores - mediana) / mad
+
+print(f"média={media:.1f}  desvio={desvio:.1f}  |  mediana={mediana:.1f}  MAD={mad:.1f}")
+print(f"z clássico do dia 40: {z_classico[8]:+.2f}")
+print(f"z robusto  do dia 40: {z_robusto[8]:+.2f}")
+</code></pre></figure>
+<p><strong>Saída esperada:</strong></p>
+<figure class="codigo"><pre><code class="language-text">média=94.1  desvio=19.1  |  mediana=100.0  MAD=1.5
+z clássico do dia 40: -2.83
+z robusto  do dia 40: -26.98
+</code></pre></figure>
+<p>O dia 40 é uma queda de 60%, mas o z-score clássico dá -2,83 e fica abaixo do limiar 3: a queda inflou o desvio padrão (de 1,9, sem ela, para 19,1) e se escondeu. Há ainda um limite matemático: com 10 pontos, o z-score clássico (desvio amostral) nunca passa de (n − 1) / √n ≈ 2,85, então o limiar 3 simplesmente não dispara, qualquer que seja a queda. O z-score robusto dá -26,98 porque a mediana (100) e o MAD (1,5) quase não sentem o dia ruim.</p>
+
+<h3>Exemplo 2: <code>anomalias.py</code> completo</h3>
+<p>Crie <code>src/assistente/anomalias.py</code>. Instale antes as dependências: <code>uv add pandas numpy scikit-learn</code>. Leia o código inteiro; o roteiro de leitura vem logo abaixo.</p>
+<figure class="codigo" data-arquivo="src/assistente/anomalias.py"><pre><code class="language-python">"""Detecção de anomalias em séries diárias (Dia 7).
+
+Dois métodos, a mesma interface:
+- "mad": z-score robusto (mediana e MAD) calculado por dia da semana.
+- "isolation_forest": modelo não supervisionado do scikit-learn sobre o desvio sazonal.
+
+Também traz utilitários para AVALIAR o detector: série sintética, injeção de
+anomalias conhecidas e cálculo de precisão/revocação.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+METODOS = ("mad", "isolation_forest")
+FATOR_MAD = 0.6745  # converte MAD em "desvios padrão" quando os dados são ~normais
+MINIMO_SAZONAL = 28  # 4 semanas: pelo menos 4 observações por dia da semana
+MINIMO_GLOBAL = 8
+
+# Fatores típicos de um varejo online (seg a dom). Usados só na série sintética.
+FATORES_SEMANA = (1.00, 1.02, 1.05, 1.08, 1.15, 0.80, 0.70)
+
+
+@dataclass
+class Anomalia:
+    """Um dia fora do padrão esperado."""
+
+    data: pd.Timestamp
+    valor: float
+    esperado: float
+    escore: float  # mad: z-score robusto com sinal; isolation_forest: 0 a 1 (maior = mais estranho)
+
+    @property
+    def desvio_pct(self) -&gt; float:
+        """Diferença percentual entre o valor observado e o esperado."""
+        if self.esperado == 0:
+            return float("inf")
+        return (self.valor - self.esperado) / self.esperado * 100
+
+
+# ---------------------------------------------------------------------------
+# Detecção
+# ---------------------------------------------------------------------------
+
+
+def _preparar(serie: pd.Series, minimo: int) -&gt; pd.Series:
+    """Valida e normaliza a série: DatetimeIndex, float, sem NaN, ordenada."""
+    if not isinstance(serie.index, pd.DatetimeIndex):
+        raise TypeError("A série precisa ter DatetimeIndex (uma linha por dia).")
+    limpa = serie.astype(float).dropna().sort_index()
+    if limpa.index.has_duplicates:
+        raise ValueError("A série tem datas repetidas: agregue por dia antes de detectar.")
+    if len(limpa) &lt; minimo:
+        raise ValueError(f"Poucos dados: {len(limpa)} dias (mínimo {minimo} para este modo).")
+    return limpa
+
+
+def _baseline(serie: pd.Series, sazonal: bool) -&gt; tuple[pd.Series, pd.Series]:
+    """Devolve (esperado, escala) alinhados ao índice.
+
+    esperado: mediana do mesmo dia da semana (ou mediana global, se sazonal=False).
+    escala: MAD dos desvios RELATIVOS ao esperado, juntando todos os dias, vezes o
+    esperado de cada dia. Juntar os dias dá uma dispersão bem mais estável do que um MAD
+    separado por dia da semana (com 12 semanas, seriam só 12 pontos por dia).
+    """
+    grupos = serie.index.day_of_week if sazonal else np.zeros(len(serie), dtype=int)
+    esperado = serie.groupby(grupos).transform("median")
+    base = esperado.abs().replace(0, np.nan)
+    desvio_rel = (serie - esperado) / base
+    mad_rel = desvio_rel.abs().median()  # NaN se todo o esperado for zero
+    escala = (mad_rel * base).fillna(0.0)
+    # MAD zero acontece em séries constantes. O piso evita divisão por zero e faz
+    # qualquer desvio virar um escore enorme, o que é correto nesse caso.
+    piso = 1e-9 + 1e-6 * esperado.abs()
+    return esperado, np.maximum(escala, piso)
+
+
+def _detectar_mad(serie: pd.Series, limiar: float, sazonal: bool) -&gt; list[Anomalia]:
+    esperado, mad = _baseline(serie, sazonal)
+    escore = FATOR_MAD * (serie - esperado) / mad
+    marcadas = escore.abs() &gt; limiar
+    return [
+        Anomalia(
+            data=dia,
+            valor=float(serie[dia]),
+            esperado=float(esperado[dia]),
+            escore=float(escore[dia]),
+        )
+        for dia in serie.index[marcadas.to_numpy()]
+    ]
+
+
+def _detectar_isolation_forest(
+    serie: pd.Series, contaminacao: float, sazonal: bool, semente: int
+) -&gt; list[Anomalia]:
+    from sklearn.ensemble import (
+        IsolationForest,  # import tardio: o scikit-learn demora a carregar
+    )
+
+    esperado, _ = _baseline(serie, sazonal)
+    # Característica: quanto o dia se afastou do esperado, em proporção. Remove a
+    # sazonalidade e a escala (um domingo de R$ 7 mil e uma sexta de R$ 11 mil ficam comparáveis).
+    razao = (serie / esperado.replace(0, np.nan)).fillna(1.0)
+    X = razao.to_numpy().reshape(-1, 1)
+    modelo = IsolationForest(n_estimators=200, contamination=contaminacao, random_state=semente)
+    rotulos = modelo.fit_predict(X)  # -1 = anomalia, 1 = normal
+    escores = -modelo.score_samples(X)  # maior = mais fácil de isolar = mais estranho
+    return [
+        Anomalia(data=dia, valor=float(serie[dia]), esperado=float(esperado[dia]), escore=float(e))
+        for dia, rotulo, e in zip(serie.index, rotulos, escores)
+        if rotulo == -1
+    ]
+
+
+def detectar_anomalia(
+    serie: pd.Series,
+    metodo: str = "mad",
+    limiar: float = 3.5,
+    *,
+    sazonal: bool = True,
+    contaminacao: float = 0.05,
+    semente: int = 42,
+) -&gt; list[Anomalia]:
+    """Detecta dias anômalos numa série diária.
+
+    Args:
+        serie: valores diários com DatetimeIndex (ex.: receita por dia).
+        metodo: "mad" ou "isolation_forest".
+        limiar: só para "mad". Dias com |escore| acima dele são anomalias.
+            3,5 é a sugestão clássica; menor = mais alertas.
+        sazonal: compara cada dia com os mesmos dias da semana (recomendado).
+        contaminacao: só para "isolation_forest". Fração de dias que o modelo
+            deve marcar. É um palpite seu, não algo que o modelo descobre.
+        semente: reprodutibilidade do isolation_forest.
+
+    Returns:
+        Lista de Anomalia ordenada por data.
+    """
+    if metodo not in METODOS:
+        raise ValueError(f"Método desconhecido: {metodo!r}. Use um de {METODOS}.")
+    if metodo == "mad" and limiar &lt;= 0:
+        raise ValueError("limiar precisa ser positivo.")
+    if metodo == "isolation_forest" and not 0 &lt; contaminacao &lt; 0.5:
+        raise ValueError("contaminacao precisa estar entre 0 e 0,5.")
+
+    limpa = _preparar(serie, MINIMO_SAZONAL if sazonal else MINIMO_GLOBAL)
+    if metodo == "mad":
+        achadas = _detectar_mad(limpa, limiar, sazonal)
+    else:
+        achadas = _detectar_isolation_forest(limpa, contaminacao, sazonal, semente)
+    return sorted(achadas, key=lambda a: a.data)
+
+
+# ---------------------------------------------------------------------------
+# Dados reais: série diária de receita no BigQuery
+# ---------------------------------------------------------------------------
+
+SQL_RECEITA_DIARIA = """
+SELECT DATE(created_at) AS dia, ROUND(SUM(sale_price), 2) AS receita
+FROM `bigquery-public-data.thelook_ecommerce.order_items`
+WHERE status NOT IN ('Cancelled', 'Returned')
+  AND DATE(created_at) &lt; CURRENT_DATE()
+  AND DATE(created_at) &gt;= DATE_SUB(CURRENT_DATE(), INTERVAL {dias} DAY)
+GROUP BY dia
+ORDER BY dia
+"""
+
+
+def carregar_serie_receita(dias: int = 120) -&gt; pd.Series:
+    """Lê a receita diária dos últimos `dias` dias (sem o dia de hoje, que está incompleto)."""
+    # Import tardio: assim este módulo continua importável (e testável) sem BigQuery.
+    from assistente.bq import executar_sql_seguro
+
+    dias = int(dias)  # int() garante que só dígitos entram no texto do SQL
+    if not 14 &lt;= dias &lt;= 730:
+        raise ValueError("dias precisa estar entre 14 e 730.")
+    resultado = executar_sql_seguro(SQL_RECEITA_DIARIA.format(dias=dias))
+    if not resultado.linhas:
+        raise ValueError("A consulta não devolveu linhas. Confira o intervalo de datas do dataset.")
+    df = pd.DataFrame(resultado.linhas)
+    serie = pd.Series(
+        df["receita"].astype(float).to_numpy(), index=pd.to_datetime(df["dia"]), name="receita"
+    ).sort_index()
+    # Dias sem nenhuma venda dentro do intervalo viram zero (e não buraco na série).
+    return serie.asfreq("D", fill_value=0.0)
+
+
+# ---------------------------------------------------------------------------
+# Avaliação: série sintética, anomalias injetadas, precisão e revocação
+# ---------------------------------------------------------------------------
+
+
+def gerar_serie_sintetica(
+    dias: int = 120,
+    base: float = 10_000.0,
+    ruido: float = 0.05,
+    tendencia_diaria: float = 0.0,
+    inicio: str = "2026-01-05",  # uma segunda-feira
+    semente: int = 0,
+) -&gt; pd.Series:
+    """Série diária com sazonalidade semanal, ruído multiplicativo e tendência opcional."""
+    rng = np.random.default_rng(semente)
+    indice = pd.date_range(inicio, periods=dias, freq="D")
+    sazonal = np.array([FATORES_SEMANA[d] for d in indice.day_of_week])
+    crescimento = (1 + tendencia_diaria) ** np.arange(dias)
+    ruido_mult = rng.normal(1.0, ruido, size=dias)
+    return pd.Series(base * sazonal * crescimento * ruido_mult, index=indice, name="receita").round(
+        2
+    )
+
+
+def injetar_anomalias(
+    serie: pd.Series,
+    magnitudes: tuple[float, ...] = (-0.50, 0.60, -0.30, 0.40, -0.70, 0.30),
+    semente: int = 1,
+    margem: int = 7,
+) -&gt; tuple[pd.Series, set[pd.Timestamp]]:
+    """Multiplica dias sorteados por (1 + magnitude) e devolve (série alterada, datas injetadas).
+
+    `margem` protege os primeiros dias (a linha de base precisa de contexto) e os
+    sorteados ficam separados por pelo menos 3 dias.
+    """
+    rng = np.random.default_rng(semente)
+    n = len(serie)
+    candidatos = rng.permutation(np.arange(margem, n))
+    escolhidos: list[int] = []
+    for pos in candidatos:
+        if all(abs(int(pos) - e) &gt;= 3 for e in escolhidos):
+            escolhidos.append(int(pos))
+        if len(escolhidos) == len(magnitudes):
+            break
+    if len(escolhidos) &lt; len(magnitudes):
+        raise ValueError("Série curta demais para injetar tantas anomalias separadas.")
+    alterada = serie.copy()
+    for pos, magnitude in zip(escolhidos, magnitudes):
+        alterada.iloc[pos] = alterada.iloc[pos] * (1 + magnitude)
+    return alterada, {serie.index[p] for p in escolhidos}
+
+
+def avaliar_deteccao(detectadas: list[Anomalia], reais: set[pd.Timestamp]) -&gt; dict[str, float]:
+    """Compara o que o detector marcou com as anomalias que você injetou.
+
+    precisao = dos dias marcados, quantos eram anomalias de verdade.
+    revocacao = das anomalias de verdade, quantas foram marcadas.
+    Sem nenhum dia marcado a precisão é indefinida (NaN).
+    """
+    marcadas = {a.data for a in detectadas}
+    vp = len(marcadas &amp; reais)
+    fp = len(marcadas - reais)
+    fn = len(reais - marcadas)
+    precisao = vp / (vp + fp) if (vp + fp) else float("nan")
+    revocacao = vp / (vp + fn) if (vp + fn) else float("nan")
+    if (vp + fp) and (vp + fn) and vp:
+        f1 = 2 * precisao * revocacao / (precisao + revocacao)
+    else:
+        f1 = 0.0
+    return {"vp": vp, "fp": fp, "fn": fn, "precisao": precisao, "revocacao": revocacao, "f1": f1}
+
+
+# ---------------------------------------------------------------------------
+# CLI: uv run python -m assistente.anomalias --dias 120 --metodo mad
+# ---------------------------------------------------------------------------
+
+
+def _main() -&gt; None:
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Anomalias na receita diária do thelook.")
+    ap.add_argument("--dias", type=int, default=120)
+    ap.add_argument("--metodo", choices=METODOS, default="mad")
+    ap.add_argument("--limiar", type=float, default=3.5)
+    args = ap.parse_args()
+
+    serie = carregar_serie_receita(args.dias)
+    achadas = detectar_anomalia(serie, args.metodo, args.limiar)
+    print(f"{len(serie)} dias, de {serie.index.min().date()} a {serie.index.max().date()}")
+    print(f"Receita mediana por dia: {serie.median():,.0f}")
+    if not achadas:
+        print("Nenhuma anomalia com estes parâmetros.")
+    for a in achadas:
+        print(
+            f"{a.data.date()}  valor={a.valor:&gt;10,.0f}  esperado={a.esperado:&gt;10,.0f}  "
+            f"desvio={a.desvio_pct:+6.1f}%  escore={a.escore:+.2f}"
+        )
+
+
+if __name__ == "__main__":
+    _main()
+</code></pre></figure>
+<p>Roteiro de leitura, na ordem em que as peças se encaixam:</p>
+<ul>
+  <li><strong><code>Anomalia</code></strong> é o contrato de saída (<code>data</code>, <code>valor</code>, <code>esperado</code>, <code>escore</code>) e ganha a propriedade <code>desvio_pct</code> para leitura humana. O sinal do escore diz a direção: negativo é queda.</li>
+  <li><strong><code>_preparar</code></strong> valida a entrada e falha cedo, com mensagem clara. Um índice de texto vindo do BigQuery é o erro mais comum; a mensagem manda converter com <code>pd.to_datetime</code>.</li>
+  <li><strong><code>_baseline</code></strong> calcula o esperado (mediana por dia da semana) e a escala (MAD dos desvios relativos, agrupados). Com <code>sazonal=False</code> todos os dias caem no mesmo grupo e vira o z-score robusto simples.</li>
+  <li><strong><code>_detectar_mad</code></strong> aplica a fórmula <code>0,6745 × (x − esperado) / escala</code> e filtra por <code>|escore| &gt; limiar</code>.</li>
+  <li><strong><code>_detectar_isolation_forest</code></strong> treina sobre uma única característica, a razão <code>valor / esperado</code>, que remove sazonalidade e escala. O import do scikit-learn é tardio porque ele demora a carregar e só esse método o usa.</li>
+  <li><strong><code>detectar_anomalia</code></strong> é a assinatura do contrato do projeto (<code>serie, metodo="mad", limiar=3.5</code>). Os parâmetros extras (<code>sazonal</code>, <code>contaminacao</code>, <code>semente</code>) são só-palavra-chave com padrão, então quem chama como no contrato continua funcionando.</li>
+  <li><strong><code>carregar_serie_receita</code></strong> faz a única coisa com I/O. O <code>int(dias)</code> garante que só dígitos entram no texto do SQL, e <code>asfreq("D", fill_value=0.0)</code> transforma dias sem venda em zero em vez de buracos.</li>
+  <li><strong>Avaliação:</strong> <code>gerar_serie_sintetica</code>, <code>injetar_anomalias</code> e <code>avaliar_deteccao</code> são o laboratório. Ficam no mesmo módulo porque os testes, o script e o Dia 8 os usam.</li>
+</ul>
+<p>A consulta da série é este SQL (com <code>{dias}</code> substituído por 120). Ela exclui o dia de hoje, que está incompleto, e conta apenas itens que não foram cancelados nem devolvidos, a mesma regra do glossário do Dia 5:</p>
+<figure class="codigo"><pre><code class="language-sql">SELECT DATE(created_at) AS dia, ROUND(SUM(sale_price), 2) AS receita
+FROM `bigquery-public-data.thelook_ecommerce.order_items`
+WHERE status NOT IN ('Cancelled', 'Returned')
+  AND DATE(created_at) &lt; CURRENT_DATE()
+  AND DATE(created_at) &gt;= DATE_SUB(CURRENT_DATE(), INTERVAL 120 DAY)
+GROUP BY dia
+ORDER BY dia
+</code></pre></figure>
+<aside class="callout custo"><strong class="callout-titulo">Custo</strong>
+<p>Essa consulta lê só três colunas de <code>order_items</code>: da ordem de megabytes, centavos de dólar ou menos, dentro do 1 TB mensal gratuito. Mesmo assim ela passa pelo <code>executar_sql_seguro</code> do Dia 3, com dry-run e limite de bytes. Confirme o tamanho real no dry-run. Os testes e o script de avaliação sintético de hoje <strong>não</strong> consultam o BigQuery.</p></aside>
+<aside class="callout aviso"><strong class="callout-titulo">⚠️ Confirme o nome das colunas</strong>
+<p>As colunas <code>created_at</code>, <code>sale_price</code> e <code>status</code> de <code>order_items</code> estão confirmadas. Os valores de <code>status</code> ('Cancelled', 'Returned') você deve conferir uma vez: <code>SELECT status, COUNT(*) FROM ... GROUP BY 1</code>. Se o dataset estiver defasado, a consulta pode devolver poucas linhas: confira o <code>MAX(created_at)</code> antes de culpar o detector.</p></aside>
+
+<h3>Exemplo 3: testes com anomalia injetada</h3>
+<p>Crie <code>tests/test_anomalias.py</code>. Cada teste conta uma história sobre o comportamento esperado: acha o que foi injetado, ignora sazonalidade e perde anomalias, limiar maior gera menos alertas, série limpa quase não alerta, IsolationForest obedece ao palpite de contaminação, entradas inválidas falham alto.</p>
+<figure class="codigo" data-arquivo="tests/test_anomalias.py"><pre><code class="language-python">"""Testes do detector de anomalias com série sintética e anomalias injetadas (Dia 7)."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from assistente.anomalias import (
+    Anomalia,
+    avaliar_deteccao,
+    detectar_anomalia,
+    gerar_serie_sintetica,
+    injetar_anomalias,
+)
+
+
+@pytest.fixture
+def cenario():
+    """120 dias com sazonalidade semanal e 6 anomalias conhecidas."""
+    base = gerar_serie_sintetica(dias=120, semente=0)
+    return injetar_anomalias(base, semente=1)
+
+
+def _media_metrica(metodo_kwargs: dict, chave: str, sementes=range(10)) -&gt; float:
+    valores = []
+    for s in sementes:
+        base = gerar_serie_sintetica(dias=120, semente=s)
+        alterada, reais = injetar_anomalias(base, semente=s + 1)
+        achadas = detectar_anomalia(alterada, **metodo_kwargs)
+        valores.append(avaliar_deteccao(achadas, reais)[chave])
+    return float(np.nanmean(valores))
+
+
+def test_serie_sintetica_tem_sazonalidade_semanal():
+    serie = gerar_serie_sintetica(dias=120, semente=0)
+    media_por_dia = serie.groupby(serie.index.day_of_week).mean()
+    assert media_por_dia[6] &lt; 0.8 * media_por_dia[4]  # domingo bem abaixo da sexta
+
+
+def test_serie_sintetica_e_reproduzivel():
+    a = gerar_serie_sintetica(dias=60, semente=3)
+    b = gerar_serie_sintetica(dias=60, semente=3)
+    pd.testing.assert_series_equal(a, b)
+
+
+def test_mad_encontra_as_anomalias_injetadas(cenario):
+    serie, reais = cenario
+    metricas = avaliar_deteccao(detectar_anomalia(serie, "mad", 3.5), reais)
+    assert metricas["revocacao"] &gt;= 0.8
+    assert metricas["precisao"] &gt;= 0.8
+
+
+def test_sinal_do_escore_indica_queda_ou_alta(cenario):
+    serie, _ = cenario
+    achadas = detectar_anomalia(serie, "mad", 3.5)
+    assert achadas, "esperava ao menos uma anomalia"
+    for a in achadas:
+        assert (a.valor &lt; a.esperado) == (a.escore &lt; 0)
+
+
+def test_ignorar_sazonalidade_perde_anomalias():
+    com = _media_metrica({"metodo": "mad", "limiar": 3.5, "sazonal": True}, "revocacao")
+    sem = _media_metrica({"metodo": "mad", "limiar": 3.5, "sazonal": False}, "revocacao")
+    assert com - sem &gt;= 0.2  # sem ajustar por dia da semana, a revocação despenca
+
+
+def test_limiar_maior_gera_menos_alertas(cenario):
+    serie, _ = cenario
+    n = [len(detectar_anomalia(serie, "mad", lim)) for lim in (2.5, 3.5, 5.0)]
+    assert n[0] &gt;= n[1] &gt;= n[2]
+
+
+def test_serie_limpa_quase_nao_gera_alertas():
+    total = sum(
+        len(detectar_anomalia(gerar_serie_sintetica(dias=120, semente=s), "mad", 3.5))
+        for s in range(30)
+    )
+    assert total / 30 &lt; 0.5  # menos de meio falso positivo por série, em média
+
+
+def test_serie_constante_com_um_pico_nao_divide_por_zero():
+    indice = pd.date_range("2026-01-05", periods=42, freq="D")
+    serie = pd.Series(100.0, index=indice)
+    serie.iloc[30] = 150.0
+    achadas = detectar_anomalia(serie, "mad")
+    assert [a.data for a in achadas] == [indice[30]]
+    assert np.isfinite(achadas[0].escore)
+
+
+def test_isolation_forest_encontra_a_maioria(cenario):
+    serie, reais = cenario
+    achadas = detectar_anomalia(serie, "isolation_forest", contaminacao=0.05)
+    assert avaliar_deteccao(achadas, reais)["revocacao"] &gt;= 0.8
+
+
+def test_isolation_forest_sempre_marca_a_fracao_pedida_mesmo_em_serie_limpa():
+    limpa = gerar_serie_sintetica(dias=100, semente=0)
+    achadas = detectar_anomalia(limpa, "isolation_forest", contaminacao=0.05)
+    assert len(achadas) == 5  # 5% de 100 dias: o modelo obedece ao palpite, haja ou não anomalia
+
+
+def test_isolation_forest_e_reprodutivel(cenario):
+    serie, _ = cenario
+    a = detectar_anomalia(serie, "isolation_forest", semente=7)
+    b = detectar_anomalia(serie, "isolation_forest", semente=7)
+    assert [x.data for x in a] == [x.data for x in b]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"metodo": "arima"},
+        {"metodo": "mad", "limiar": 0},
+        {"metodo": "isolation_forest", "contaminacao": 0.9},
+    ],
+)
+def test_parametros_invalidos(cenario, kwargs):
+    serie, _ = cenario
+    with pytest.raises(ValueError):
+        detectar_anomalia(serie, **kwargs)
+
+
+def test_serie_curta_demais():
+    serie = gerar_serie_sintetica(dias=10)
+    with pytest.raises(ValueError, match="Poucos dados"):
+        detectar_anomalia(serie)
+
+
+def test_indice_sem_datas():
+    with pytest.raises(TypeError, match="DatetimeIndex"):
+        detectar_anomalia(pd.Series(range(60), dtype=float))
+
+
+def test_avaliar_deteccao_conta_vp_fp_fn():
+    d = pd.Timestamp
+    achadas = [Anomalia(d("2026-02-01"), 1, 2, -3.0), Anomalia(d("2026-02-02"), 1, 2, -3.0)]
+    reais = {d("2026-02-01"), d("2026-02-09")}
+    m = avaliar_deteccao(achadas, reais)
+    assert (m["vp"], m["fp"], m["fn"]) == (1, 1, 1)
+    assert m["precisao"] == 0.5 and m["revocacao"] == 0.5 and m["f1"] == 0.5
+
+
+def test_avaliar_sem_alertas_tem_precisao_indefinida():
+    m = avaliar_deteccao([], {pd.Timestamp("2026-02-01")})
+    assert np.isnan(m["precisao"]) and m["revocacao"] == 0.0
+
+
+def test_carregar_serie_receita_com_bigquery_falso(monkeypatch):
+    from assistente import anomalias, bq
+
+    chamadas = []
+
+    def falso(sql: str, limite_linhas: int = 1000):
+        chamadas.append(sql)
+        linhas = [{"dia": "2026-03-01", "receita": 100.5}, {"dia": "2026-03-03", "receita": 80.0}]
+        return bq.ResultadoSQL(["dia", "receita"], linhas, 1000, sql, False)
+
+    monkeypatch.setattr(bq, "executar_sql_seguro", falso)
+    serie = anomalias.carregar_serie_receita(30)
+    assert "INTERVAL 30 DAY" in chamadas[0]
+    assert len(serie) == 3  # 01, 02 e 03 de março: o dia 02 sem vendas vira zero
+    assert serie.loc["2026-03-02"] == 0.0
+
+
+def test_carregar_serie_receita_rejeita_janela_absurda():
+    from assistente import anomalias
+
+    with pytest.raises(ValueError):
+        anomalias.carregar_serie_receita(5)
+</code></pre></figure>
+<p>Rode e confira. Os testes usam sementes fixas, então são determinísticos:</p>
+<figure class="codigo"><pre><code class="language-bash">uv run pytest tests/test_anomalias.py -q
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-text">....................                                                     [100%]
+20 passed in 3.37s
+</code></pre></figure>
+<p>Os limites dos testes (revocação ≥ 0,8, diferença de 0,2 entre com e sem sazonalidade) foram calibrados com folga sobre o que o código entrega em dezenas de sementes. Em vez de testar valores exatos, eles testam <em>propriedades</em>, que é o que se testa em código com aleatoriedade.</p>
+
+<h3>Exemplo 4: o laboratório de avaliação</h3>
+<p>Crie <code>scripts/avaliar_anomalias.py</code>. Ele injeta seis anomalias de magnitudes diferentes (-50%, +60%, -30%, +40%, -20%, +15%) em 30 séries sintéticas e mede o que cada configuração acha. O gráfico é opcional e exige <code>uv add matplotlib</code>.</p>
+<figure class="codigo" data-arquivo="scripts/avaliar_anomalias.py"><pre><code class="language-python">"""Avalia o detector de anomalias injetando anomalias conhecidas (Dia 7).
+
+Uso:
+    uv run python scripts/avaliar_anomalias.py             # série sintética (offline, grátis)
+    uv run python scripts/avaliar_anomalias.py --real      # série real do BigQuery + injeção
+    uv run python scripts/avaliar_anomalias.py --grafico   # precisa de: uv add matplotlib
+"""
+
+import argparse
+
+import numpy as np
+import pandas as pd
+
+from assistente.anomalias import (
+    avaliar_deteccao,
+    carregar_serie_receita,
+    detectar_anomalia,
+    gerar_serie_sintetica,
+    injetar_anomalias,
+)
+
+# Do mais forte ao mais sutil: queda de 50%, alta de 60%, ..., alta de 15%.
+MAGNITUDES = (-0.50, 0.60, -0.30, 0.40, -0.20, 0.15)
+LIMIARES = (2.0, 2.5, 3.0, 3.5, 4.0, 5.0)
+
+
+def medir(
+    repeticoes: int, dias: int, base: pd.Series | None = None, **parametros
+) -&gt; dict[str, float]:
+    """Média de precisão, revocação e nº de alertas em várias séries com anomalias injetadas.
+
+    Sem `base`, cada repetição usa uma série sintética nova. Com `base` (a série real), só
+    muda o sorteio das anomalias injetadas.
+    """
+    precisoes, revocacoes, alertas = [], [], []
+    for semente in range(repeticoes):
+        serie = base if base is not None else gerar_serie_sintetica(dias=dias, semente=semente)
+        alterada, reais = injetar_anomalias(serie, MAGNITUDES, semente=semente + 1000)
+        achadas = detectar_anomalia(alterada, **parametros)
+        m = avaliar_deteccao(achadas, reais)
+        precisoes.append(m["precisao"])
+        revocacoes.append(m["revocacao"])
+        alertas.append(len(achadas))
+    return {
+        "precisao": float(np.nanmean(precisoes)),
+        "revocacao": float(np.nanmean(revocacoes)),
+        "alertas": float(np.mean(alertas)),
+    }
+
+
+def imprimir(titulo: str, linhas: list[tuple[str, dict[str, float]]]) -&gt; None:
+    print(f"\n{titulo}")
+    print(f"{'configuração':&lt;32}{'precisão':&gt;10}{'revocação':&gt;11}{'alertas':&gt;9}")
+    for nome, m in linhas:
+        print(f"{nome:&lt;32}{m['precisao']:&gt;10.2f}{m['revocacao']:&gt;11.2f}{m['alertas']:&gt;9.1f}")
+
+
+def grafico(serie: pd.Series, caminho: str) -&gt; None:
+    import matplotlib
+
+    matplotlib.use("Agg")  # gera arquivo sem abrir janela
+    import matplotlib.pyplot as plt
+
+    alterada, reais = injetar_anomalias(serie, MAGNITUDES, semente=1000)
+    achadas = detectar_anomalia(alterada, "mad", 3.5)
+
+    fig, ax = plt.subplots(figsize=(11, 4))
+    ax.plot(alterada.index, alterada.values, color="#4c78a8", linewidth=1.2, label="receita diária")
+    ax.scatter(
+        sorted(reais),
+        [alterada[d] for d in sorted(reais)],
+        s=90,
+        facecolors="none",
+        edgecolors="#e45756",
+        linewidths=2,
+        label="anomalia injetada",
+    )
+    ax.scatter(
+        [a.data for a in achadas],
+        [a.valor for a in achadas],
+        marker="x",
+        s=50,
+        color="black",
+        label="detectada (mad, 3,5)",
+    )
+    ax.set_title("Detecção de anomalias com injeção conhecida")
+    ax.set_ylabel("receita (R$)")
+    ax.legend(loc="upper left")
+    fig.tight_layout()
+    fig.savefig(caminho, dpi=130)
+    print(f"Gráfico salvo em {caminho}")
+
+
+def main() -&gt; None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--repeticoes", type=int, default=30)
+    ap.add_argument("--dias", type=int, default=120)
+    ap.add_argument("--real", action="store_true", help="usa a receita real do BigQuery como base")
+    ap.add_argument("--grafico", action="store_true")
+    args = ap.parse_args()
+
+    base = None
+    if args.real:
+        base = carregar_serie_receita(args.dias)  # uma consulta pequena ao BigQuery
+        print(
+            f"Série real: {len(base)} dias. Atenção: anomalias NATURAIS dela contam como falso positivo."
+        )
+
+    imprimir(
+        "Efeito do limiar (método mad)",
+        [
+            (
+                f"mad, limiar {lim}",
+                medir(args.repeticoes, args.dias, base, metodo="mad", limiar=lim),
+            )
+            for lim in LIMIARES
+        ],
+    )
+    imprimir(
+        "Efeito da sazonalidade e do método",
+        [
+            (
+                "mad 3,5 com sazonalidade",
+                medir(args.repeticoes, args.dias, base, metodo="mad", limiar=3.5),
+            ),
+            (
+                "mad 3,5 SEM sazonalidade",
+                medir(args.repeticoes, args.dias, base, metodo="mad", limiar=3.5, sazonal=False),
+            ),
+            (
+                "isolation_forest 3%",
+                medir(
+                    args.repeticoes, args.dias, base, metodo="isolation_forest", contaminacao=0.03
+                ),
+            ),
+            (
+                "isolation_forest 5%",
+                medir(
+                    args.repeticoes, args.dias, base, metodo="isolation_forest", contaminacao=0.05
+                ),
+            ),
+            (
+                "isolation_forest 10%",
+                medir(
+                    args.repeticoes, args.dias, base, metodo="isolation_forest", contaminacao=0.10
+                ),
+            ),
+        ],
+    )
+    if args.grafico:
+        grafico(
+            base if base is not None else gerar_serie_sintetica(dias=args.dias, semente=0),
+            "docs/anomalias.png",
+        )
+
+
+if __name__ == "__main__":
+    main()
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-bash">uv run python scripts/avaliar_anomalias.py             # série sintética: offline e grátis
+uv run python scripts/avaliar_anomalias.py --real      # série real do BigQuery + injeção
+uv run python scripts/avaliar_anomalias.py --grafico   # salva docs/anomalias.png
+</code></pre></figure>
+<p><strong>Saída esperada</strong> (modo sintético, 30 repetições; o seu resultado deve ser igual ou muito próximo, porque as sementes são fixas):</p>
+<figure class="codigo"><pre><code class="language-text">
+Efeito do limiar (método mad)
+configuração                      precisão  revocação  alertas
+mad, limiar 2.0                       0.56       0.96     11.1
+mad, limiar 2.5                       0.81       0.93      7.1
+mad, limiar 3.0                       0.94       0.90      5.8
+mad, limiar 3.5                       0.98       0.85      5.2
+mad, limiar 4.0                       1.00       0.81      4.8
+mad, limiar 5.0                       1.00       0.66      4.0
+
+Efeito da sazonalidade e do método
+configuração                      precisão  revocação  alertas
+mad 3,5 com sazonalidade              0.98       0.85      5.2
+mad 3,5 SEM sazonalidade              0.99       0.38      2.3
+isolation_forest 3%                   1.00       0.67      4.0
+isolation_forest 5%                   0.92       0.92      6.0
+isolation_forest 10%                  0.48       0.97     12.0
+</code></pre></figure>
+<p>Como ler a tabela:</p>
+<ul>
+  <li><strong>Limiar:</strong> de 2,0 a 5,0 a precisão sobe de 0,56 para 1,00 e a revocação cai de 0,96 para 0,66. A 3,5 você troca algumas anomalias fracas (as de ±15% e ±20%) por quase nenhum alerta falso. É o ponto de partida; o negócio decide se prefere 3,0.</li>
+  <li><strong>Sazonalidade:</strong> sem ajustar por dia da semana a revocação despenca de 0,85 para 0,38. A variação normal de fim de semana esconde as anomalias dos dias fortes.</li>
+  <li><strong>IsolationForest:</strong> com 5% ele empata com o MAD, mas só porque 5% é quase exatamente a fração injetada (6 em 120). Com 3% a revocação cai para 0,67 e com 10% a precisão cai para 0,48. Na vida real você não sabe a fração, e é por isso que o MAD é o método padrão.</li>
+</ul>
+<p>O modo <code>--real</code> usa a sua série do BigQuery como base e só varia as anomalias injetadas. Se o <code>thelook</code> for tão regular quanto costuma ser, a precisão tende a ser alta e as eventuais "falsas" serão anomalias naturais da série, que você deve inspecionar.</p>
+
+<h3>Exemplo 5: rodando nos dados reais</h3>
+<p>O módulo também é um comando. Ele consulta o BigQuery, roda o detector e imprime as anomalias:</p>
+<figure class="codigo"><pre><code class="language-bash">uv run python -m assistente.anomalias --dias 120 --metodo mad --limiar 3.5
+</code></pre></figure>
+<p>O formato da saída é este (<strong>exemplo ilustrativo: datas e números dependem do estado atual do dataset</strong>, e um resultado "Nenhuma anomalia com estes parâmetros." também é plausível, pelo motivo da seção 8 da teoria):</p>
+<figure class="codigo"><pre><code class="language-text">120 dias, de 2026-08-09 a 2026-12-06
+Receita mediana por dia: 61,234
+2026-10-24  valor=    38,910  esperado=    67,420  desvio= -42.3%  escore=-4.71
+</code></pre></figure>
+<aside class="callout dica"><strong class="callout-titulo">Dica</strong>
+<p>Anote as datas que o detector achar na série real. No Dia 8 você pedirá ao agente "por que a receita caiu em X?" usando uma data que o detector confirmou, e a comparação entre workflow e agente fica muito mais honesta.</p></aside>
+</section>
+
+<!-- ============ PRÁTICA ============ -->
+<section class="secao" id="pratica">
+<h2>Prática guiada</h2>
+<p>Siga na ordem. Marque cada passo quando o resultado esperado aparecer. Os passos 1 a 4 são a revisão (2h); do 5 em diante é o detector.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d07-t1" data-progress> <strong>Passo 1, ferramentas de qualidade:</strong> <code>uv add --dev pytest ruff</code>. No <code>pyproject.toml</code> acrescente <code>[tool.ruff]</code> com <code>line-length = 100</code>. Rode <code>uv run ruff check --fix .</code> e <code>uv run ruff format .</code>. Resultado esperado: <code>All checks passed!</code> (corrija ou justifique com <code># noqa</code> o que sobrar).</label></li>
+  <li><label><input type="checkbox" id="d07-t2" data-progress> <strong>Passo 2, testes verdes:</strong> <code>uv run pytest -q</code>. Resultado esperado: tudo passa, sem rede e sem BigQuery. Se um teste exige credencial, ele é dívida: troque por um falso.</label></li>
+  <li><label><input type="checkbox" id="d07-t3" data-progress> <strong>Passo 3, README e diagrama:</strong> reescreva o <code>README.md</code> com: o que é o projeto, o diagrama da seção 1 da teoria (adapte ao que você tem), comandos para rodar, variáveis de ambiente, custo estimado dos evals, resultados da semana (acurácia por versão de prompt, antes e depois do RAG). Resultado esperado: uma pessoa de fora roda o projeto só com o README.</label></li>
+  <li><label><input type="checkbox" id="d07-t4" data-progress> <strong>Passo 4, dívida técnica:</strong> crie a seção "Dívida técnica" no <code>DIARIO.md</code> com 5 a 10 itens, cada um com impacto (alto, médio, baixo) e quando resolver. Marque os que bloqueiam o Dia 8. Resultado esperado: lista priorizada, sem corrigir tudo agora.</label></li>
+  <li><label><input type="checkbox" id="d07-t5" data-progress> <strong>Passo 5, dependências do detector:</strong> <code>uv add pandas numpy scikit-learn</code>. Resultado esperado: <code>uv run python -c "import pandas, numpy, sklearn"</code> sem erro.</label></li>
+  <li><label><input type="checkbox" id="d07-t6" data-progress> <strong>Passo 6, o detector:</strong> crie <code>src/assistente/anomalias.py</code> (exemplo 2) e leia cada função. Resultado esperado: <code>uv run python -c "from assistente.anomalias import detectar_anomalia, Anomalia"</code> sem erro.</label></li>
+  <li><label><input type="checkbox" id="d07-t7" data-progress> <strong>Passo 7, os testes:</strong> crie <code>tests/test_anomalias.py</code> (exemplo 3) e rode <code>uv run pytest tests/test_anomalias.py -q</code>. Resultado esperado: <code>20 passed</code>. Quebre de propósito (mude <code>FATOR_MAD</code> para 1) e rode de novo: <code>test_serie_limpa_quase_nao_gera_alertas</code> falha, porque a série limpa passa a gerar quase 3 alertas falsos por série (86 em 30 séries). Depois desfaça.</label></li>
+  <li><label><input type="checkbox" id="d07-t8" data-progress> <strong>Passo 8, o laboratório:</strong> crie <code>scripts/avaliar_anomalias.py</code> e rode. Resultado esperado: as duas tabelas do exemplo 4. Copie a tabela de limiar para o <code>DIARIO.md</code> e escreva em uma frase qual limiar você escolheria para alertas de receita e por quê.</label></li>
+  <li><label><input type="checkbox" id="d07-t9" data-progress> <strong>Passo 9, dados reais:</strong> rode <code>uv run python -m assistente.anomalias --dias 120</code>. Resultado esperado: o resumo da série e zero ou mais anomalias. Anote as datas e se o resultado faz sentido (a mediana diária é plausível? há dias zerados?).</label></li>
+  <li><label><input type="checkbox" id="d07-t10" data-progress> <strong>Passo 10, validar por injeção na série real:</strong> rode <code>uv run python scripts/avaliar_anomalias.py --real</code>. Resultado esperado: precisão e revocação na série real. Compare com o sintético e explique a diferença no diário (lembre: anomalias naturais contam como falso positivo).</label></li>
+  <li><label><input type="checkbox" id="d07-t11" data-progress> <strong>Passo 11, gráfico (opcional):</strong> <code>uv add matplotlib</code> e <code>uv run python scripts/avaliar_anomalias.py --grafico</code>. Resultado esperado: <code>docs/anomalias.png</code> com a série, os círculos vermelhos (injetadas) e os X pretos (detectadas).</label></li>
+  <li><label><input type="checkbox" id="d07-t12" data-progress> <strong>Passo 12, fechar o dia:</strong> <code>uv run ruff check .</code> e <code>uv run pytest -q</code> verdes, commit feito (mensagem sugerida na seção de entrega).</label></li>
+</ul>
+</section>
+
+<!-- ============ EXERCÍCIOS ============ -->
+<section class="secao" id="exercicios">
+<h2>Exercícios</h2>
+
+<h3>Quiz</h3>
+<div class="quiz" id="d07-q1">
+  <p class="pergunta">Por que o z-score clássico (média e desvio padrão) é ruim para detectar anomalias numa série curta?</p>
+  <button class="opcao" type="button">Porque exige que a série tenha pelo menos um ano de histórico.</button>
+  <button class="opcao" type="button">Porque só funciona com valores inteiros.</button>
+  <button class="opcao" type="button" data-correta>Porque a própria anomalia infla a média e o desvio padrão, mascarando-se. Mediana e MAD quase não sofrem esse efeito.</button>
+  <button class="opcao" type="button">Porque o limiar 3 só vale para séries com sazonalidade semanal.</button>
+  <div class="explicacao">A anomalia entra no cálculo da média e do desvio e os "empurra" na sua direção, diminuindo o próprio z. No exemplo 1, uma queda de 60% dá z de -2,83 no método clássico. A mediana e o MAD ignoram o tamanho dos extremos. As outras alternativas inventam requisitos que o z-score não tem.</div>
+</div>
+<div class="quiz" id="d07-q2">
+  <p class="pergunta">Você baixou o limiar do detector de 3,5 para 2,0. O que acontece, em geral?</p>
+  <button class="opcao" type="button">Precisão e revocação sobem juntas.</button>
+  <button class="opcao" type="button" data-correta>A revocação sobe (acha mais anomalias) e a precisão cai (mais alertas falsos).</button>
+  <button class="opcao" type="button">A revocação cai e a precisão sobe.</button>
+  <button class="opcao" type="button">Nada, o limiar só afeta o tempo de execução.</button>
+  <div class="explicacao">Limiar menor marca mais dias. Você pega mais anomalias reais (revocação sobe), mas também marca dias normais (precisão cai). A tabela do exemplo 4 mostra isso: de 5,0 a 2,0 a precisão vai de 1,00 a 0,56 e a revocação de 0,66 a 0,96.</div>
+</div>
+<div class="quiz" id="d07-q3">
+  <p class="pergunta">Por que o detector compara cada dia com os mesmos dias da semana?</p>
+  <button class="opcao" type="button">Para reduzir o custo da consulta no BigQuery.</button>
+  <button class="opcao" type="button">Porque o BigQuery só devolve dados agrupados por dia da semana.</button>
+  <button class="opcao" type="button">Porque a mediana só é definida para grupos de sete dias.</button>
+  <button class="opcao" type="button" data-correta>Porque a receita tem ritmo semanal. Sem isso, todo domingo parece queda e as anomalias dos dias fortes se escondem na variação normal.</button>
+  <div class="explicacao">Sazonalidade semanal faz o "normal" de domingo ser diferente do "normal" de sexta. Ajustar por dia da semana transforma a pergunta em "alto ou baixo para este dia". Sem o ajuste, a revocação cai de 0,85 para 0,38 no experimento. As outras opções não têm relação com a razão estatística.</div>
+</div>
+<div class="quiz" id="d07-q4">
+  <p class="pergunta">Você configurou <code>IsolationForest(contamination=0.05)</code> e rodou numa série sem nenhuma anomalia. O que esperar?</p>
+  <button class="opcao" type="button">Zero alertas, porque não há anomalia.</button>
+  <button class="opcao" type="button" data-correta>Cerca de 5% dos dias marcados mesmo assim, porque a fração é um palpite que o modelo obedece.</button>
+  <button class="opcao" type="button">Um erro de execução por falta de rótulos.</button>
+  <button class="opcao" type="button">50% dos dias marcados, porque o modelo não tem referência.</button>
+  <div class="explicacao">O parâmetro de contaminação define quantos pontos serão rotulados como anomalia: o modelo marca os mais fáceis de isolar até atingir a fração. Num conjunto limpo, isso gera falsos positivos por construção. O teste do exemplo 3 verifica exatamente isso (5 em 100 dias). Por isso o MAD, que conversa com um limiar estatístico, é o método padrão.</div>
+</div>
+<div class="quiz" id="d07-q5">
+  <p class="pergunta">Qual destas tarefas é a candidata mais forte a um modelo clássico em vez de um LLM?</p>
+  <button class="opcao" type="button">Resumir 200 avaliações de clientes em português por semana.</button>
+  <button class="opcao" type="button">Explicar ao diretor, em linguagem natural, por que a receita caiu.</button>
+  <button class="opcao" type="button" data-correta>Marcar dias anômalos em 3.000 séries diárias de receita, todos os dias, com custo e latência baixos.</button>
+  <button class="opcao" type="button">Extrair o motivo da reclamação de e-mails escritos livremente.</button>
+  <div class="explicacao">Alto volume, dado numérico, tarefa fixa e necessidade de baixo custo e determinismo apontam para o modelo clássico. As outras três têm linguagem natural na entrada ou na saída, onde o LLM é a ferramenta natural. O desenho forte é híbrido: o clássico mede, o LLM comunica.</div>
+</div>
+<div class="quiz" id="d07-q6">
+  <p class="pergunta">Por que validar o detector injetando anomalias em vez de só rodá-lo no <code>thelook</code>?</p>
+  <button class="opcao" type="button">Porque o <code>thelook</code> tem anomalias demais para medir.</button>
+  <button class="opcao" type="button" data-correta>Porque o dataset é sintético e pode não ter anomalias, e sem saber onde estão as anomalias você não consegue calcular precisão nem revocação.</button>
+  <button class="opcao" type="button">Porque injetar anomalias deixa o detector mais preciso.</button>
+  <button class="opcao" type="button">Porque o BigQuery não permite rodar scikit-learn.</button>
+  <div class="explicacao">Sem gabarito não existe métrica. Injetar dias alterados por você cria o gabarito. Ressalva: anomalias injetadas costumam ser mais fáceis que as reais, então o resultado é um teto otimista. Injetar não "melhora" o detector, só o avalia.</div>
+</div>
+<div class="quiz" id="d07-q7">
+  <p class="pergunta">Você precisa prever a receita de amanhã e comparar dois modelos. Qual separação de treino e teste é correta?</p>
+  <button class="opcao" type="button">Embaralhar os dias e usar 80% para treino e 20% para teste.</button>
+  <button class="opcao" type="button">Treinar com os dias de maior receita e testar com os de menor.</button>
+  <button class="opcao" type="button" data-correta>Treinar com os dias mais antigos e testar com os mais recentes, sem embaralhar.</button>
+  <button class="opcao" type="button">Usar a série inteira para treino e para teste, para ter mais dados.</button>
+  <div class="explicacao">Em séries temporais, embaralhar vaza informação do futuro para o treino (dias vizinhos), inflando a métrica. O teste honesto simula o uso real: prever o futuro a partir do passado. Treinar e testar nos mesmos dados mede memorização, não generalização (overfitting).</div>
+</div>
+<div class="quiz" id="d07-q8">
+  <p class="pergunta">O detector devolveu "nenhuma anomalia" nos últimos 120 dias do <code>thelook</code>. Qual é a leitura correta?</p>
+  <button class="opcao" type="button">O detector está com defeito e precisa de limiar menor.</button>
+  <button class="opcao" type="button">A consulta ao BigQuery falhou silenciosamente.</button>
+  <button class="opcao" type="button" data-correta>É um resultado possível e válido: o dataset é sintético e pode ser regular. Valide o detector por injeção e relate "sem anomalias" ao usuário.</button>
+  <button class="opcao" type="button">O detector deve ser reconfigurado para sempre devolver ao menos uma anomalia.</button>
+  <div class="explicacao">Ausência de anomalia é informação. Forçar um alerta para "ter o que mostrar" é o erro oposto, e é como um agente acaba inventando causas. A forma de ter confiança é a validação por injeção: se o detector acha as anomalias injetadas e não acha nada na série limpa, o "nada" é confiável.</div>
+</div>
+
+<h3>Exercícios práticos</h3>
+
+<article class="exercicio" id="d07-ex1">
+  <header><span class="nivel basico">Básico</span><h4>Z-score robusto à mão</h4><span class="tempo">20 min</span></header>
+<p>Dez valores de receita diária (R$ mil) de segundas-feiras: <code>52, 48, 50, 55, 47, 51, 49, 120, 50, 46</code>. Calcule <strong>à mão</strong> a mediana, o MAD e o escore robusto do valor 120. Depois confirme em Python e compare com o z-score clássico.</p>
+  <ul class="criterios"><li>Mediana e MAD calculados à mão, com a lista ordenada e a lista de desvios absolutos escritas</li><li>Escore do valor 120 calculado com a fórmula 0,6745 × (x − mediana) / MAD</li><li>Confirmação em Python (numpy) com o mesmo resultado</li><li>Comparação com o z-score clássico e uma frase explicando a diferença</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Ordene os valores para achar a mediana (com 10 valores, é a média dos dois do meio). Para o MAD, subtraia a mediana de cada valor, tire o módulo e ache a mediana dessa nova lista.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<p>Ordenados: 46, 47, 48, 49, 50, 50, 51, 52, 55, 120. A mediana é (50 + 50) / 2 = <strong>50</strong>. Os desvios absolutos são 2, 2, 0, 5, 3, 1, 1, 70, 0, 4; ordenados: 0, 0, 1, 1, 2, 2, 3, 4, 5, 70, e a mediana é (2 + 2) / 2 = <strong>2</strong>. O escore do 120 é 0,6745 × 70 / 2 = <strong>23,61</strong>.</p>
+<figure class="codigo"><pre><code class="language-python">import numpy as np
+
+dias = np.array([52, 48, 50, 55, 47, 51, 49, 120, 50, 46], dtype=float)
+mediana = np.median(dias)
+mad = np.median(np.abs(dias - mediana))
+z = 0.6745 * (dias - mediana) / mad
+print(mediana, mad)
+print(np.round(z, 2))
+print("anomalias (|z| &gt; 3,5):", dias[np.abs(z) &gt; 3.5])
+
+# Para comparar: z-score clássico (desvio padrão amostral)
+z_classico = (dias - dias.mean()) / dias.std(ddof=1)
+print(
+    f"média={dias.mean():.1f} desvio={dias.std(ddof=1):.1f} z clássico do 120: {z_classico[7]:.2f}"
+)
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-text">50.0 2.0
+[ 0.67 -0.67  0.    1.69 -1.01  0.34 -0.34 23.61  0.   -1.35]
+anomalias (|z| &gt; 3,5): [120.]
+média=56.8 desvio=22.4 z clássico do 120: 2.83
+</code></pre></figure>
+<p>Para o z-score clássico: média 56,8, desvio padrão 22,4, então z = (120 − 56,8) / 22,4 = <strong>2,83</strong>. O robusto grita (23,61) e o clássico fica abaixo de 3 (2,83) no mesmo dado, porque o 120 inflou a média e o desvio. É o efeito de mascaramento do exemplo 1, agora com números seus.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d07-ex1-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d07-ex2">
+  <header><span class="nivel basico">Básico</span><h4>Precisão, revocação e o custo do erro</h4><span class="tempo">20 min</span></header>
+<p>Você injetou 6 anomalias numa série. O detector marcou 8 dias, e 5 deles estavam entre os injetados. (a) Calcule verdadeiros positivos, falsos positivos, falsos negativos, precisão, revocação e F1. (b) Se você baixar o limiar para pegar a anomalia que faltou e isso acrescentar 4 alertas falsos, como ficam precisão e revocação? (c) Para alertas de queda de receita, qual dos dois erros custa mais e que política de alerta você proporia?</p>
+  <ul class="criterios"><li>Os seis números do item (a) calculados e conferidos com <code>avaliar_deteccao</code> numa chamada construída por você</li><li>Item (b) respondido com números</li><li>Item (c) com um argumento de negócio e uma política concreta (por exemplo, dois níveis de alerta)</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Falsos positivos = marcados que não eram injetados (8 − 5). Falsos negativos = injetados que não foram marcados (6 − 5). F1 = 2·P·R / (P + R).</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<p>(a) VP = 5, FP = 8 − 5 = 3, FN = 6 − 5 = 1. Precisão = 5/8 = <strong>0,625</strong>. Revocação = 5/6 ≈ <strong>0,833</strong>. F1 = 2 × 0,625 × 0,833 / (0,625 + 0,833) ≈ <strong>0,714</strong>.</p>
+<p>(b) A revocação passa a 6/6 = 1,00. Os alertas sobem para 13 (os 8 de antes, mais a anomalia que faltava, mais 4 falsos), com 6 verdadeiros: precisão = 6/13 ≈ 0,46. Ganhou uma anomalia e mais que dobrou o ruído: de 3 para 7 falsos alertas. O F1 fica 12/19 ≈ 0,632, <em>pior</em> que os 0,714 de antes.</p>
+<p>(c) Perder uma queda real custa receita não investigada; um alerta falso custa alguns minutos de análise, mas, repetido, destrói a confiança no alerta (fadiga de alertas). Uma política razoável: dois níveis. Limiar alto (4 ou 5) dispara notificação ativa, com precisão perto de 1. Limiar baixo (2,5 a 3) só alimenta um relatório diário ou o agente investigador, onde um falso positivo custa pouco. Para verificar, monte a chamada: <code>achadas</code> com 8 <code>Anomalia</code> (5 de datas injetadas) e <code>reais</code> com 6 datas.</p>
+<figure class="codigo"><pre><code class="language-python">import pandas as pd
+
+from assistente.anomalias import Anomalia, avaliar_deteccao
+
+datas = pd.date_range("2026-01-01", periods=20, freq="D")
+reais = {datas[i] for i in (1, 4, 8, 11, 15, 18)}  # 6 anomalias injetadas
+marcadas = [datas[i] for i in (1, 4, 8, 11, 15, 3, 6, 13)]  # 8 alertas, 5 acertos
+
+achadas = [Anomalia(d, 0.0, 0.0, -4.0) for d in marcadas]
+m = avaliar_deteccao(achadas, reais)
+print(
+    m["vp"], m["fp"], m["fn"], round(m["precisao"], 3), round(m["revocacao"], 3), round(m["f1"], 3)
+)
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-text">5 3 1 0.625 0.833 0.714
+</code></pre></figure>
+<p>A ordem impressa é VP, FP, FN, precisão, revocação e F1.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d07-ex2-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d07-ex3">
+  <header><span class="nivel intermediario">Intermediário</span><h4>MAD por dia da semana ou agrupado?</h4><span class="tempo">35 min</span></header>
+<p>O detector calcula o MAD dos desvios relativos juntando todos os dias. A alternativa mais comum é calcular um MAD separado para cada dia da semana. Escreva as duas variantes do escore e meça, em 300 séries sintéticas <strong>sem anomalias</strong> de 84 dias, quantos falsos positivos cada uma gera por série com limiar 3,5.</p>
+  <ul class="criterios"><li>Duas funções de escore (por dia da semana e agrupado) que recebem uma <code>pd.Series</code> e devolvem o escore robusto</li><li>Simulação com 300 sementes em séries limpas, contando alertas</li><li>Conclusão escrita: qual variante você usaria e por quê</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Use <code>gerar_serie_sintetica(dias=84, semente=s)</code> para <code>s</code> em <code>range(300)</code>. Em séries limpas, qualquer dia marcado é falso positivo. Para o MAD por grupo: <code>(serie - esperado).abs().groupby(dia).transform("median")</code>.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<figure class="codigo"><pre><code class="language-python">from assistente.anomalias import FATOR_MAD, gerar_serie_sintetica
+
+
+def z_por_dia_da_semana(serie):
+    """MAD calculado separadamente para cada dia da semana (12 pontos por dia em 84 dias)."""
+    dia = serie.index.day_of_week
+    esperado = serie.groupby(dia).transform("median")
+    mad = (serie - esperado).abs().groupby(dia).transform("median")
+    return FATOR_MAD * (serie - esperado) / mad
+
+
+def z_agrupado(serie):
+    """MAD dos desvios relativos de todos os dias juntos (84 pontos), o que anomalias.py faz."""
+    dia = serie.index.day_of_week
+    esperado = serie.groupby(dia).transform("median")
+    desvio_rel = (serie - esperado) / esperado
+    mad_rel = desvio_rel.abs().median()
+    return FATOR_MAD * (serie - esperado) / (mad_rel * esperado)
+
+
+REPETICOES = 300
+for nome, funcao in [("MAD por dia da semana", z_por_dia_da_semana), ("MAD agrupado", z_agrupado)]:
+    # séries LIMPAS: qualquer alerta é falso positivo
+    alertas = [
+        int((funcao(gerar_serie_sintetica(dias=84, semente=s)).abs() &gt; 3.5).sum())
+        for s in range(REPETICOES)
+    ]
+    com_alerta = sum(a &gt; 0 for a in alertas) / REPETICOES
+    print(
+        f"{nome:&lt;24} falsos positivos por série: {sum(alertas) / REPETICOES:.2f}  "
+        f"séries com algum alerta: {com_alerta:.0%}"
+    )
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-text">MAD por dia da semana    falsos positivos por série: 0.95  séries com algum alerta: 53%
+MAD agrupado             falsos positivos por série: 0.20  séries com algum alerta: 17%
+</code></pre></figure>
+<p>O MAD por dia da semana gera quase 1 falso positivo por série limpa (53% das séries têm algum). O agrupado gera 0,20 (17%). O motivo é estatístico: com 84 dias há só 12 pontos por dia da semana, e um MAD de 12 pontos varia muito de uma amostra para outra; quando subestima a dispersão, dias normais passam do limiar. Agrupar os desvios relativos estima a dispersão com 84 pontos. O preço é assumir que a variação <em>relativa</em> é parecida entre os dias da semana, uma hipótese que você deve checar nos dados reais (se domingos forem muito mais voláteis, agrupar prejudica). Com anos de histórico, o MAD por dia passa a ser viável, porque o número de pontos por grupo cresce.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d07-ex3-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d07-ex4">
+  <header><span class="nivel desafio">Desafio</span><h4>A anomalia que só existe na combinação</h4><span class="tempo">45 min</span></header>
+<p>Simule 120 dias com duas métricas: <code>pedidos</code> (com sazonalidade semanal) e <code>ticket</code> (médio, sem sazonalidade); a receita é o produto. Injete três dias em que pedidos e ticket mudam em sentidos opostos e se compensam (por exemplo, pedidos × 0,70 e ticket × 1,43). Mostre que o MAD sobre a <em>receita</em> não encontra nenhum, e que um <code>IsolationForest</code> sobre os desvios relativos de pedidos e ticket encontra os três.</p>
+  <ul class="criterios"><li>Série simulada com semente fixa e os três dias injetados registrados</li><li>Resultado do MAD sobre a receita (esperado: 0 de 3)</li><li>Resultado do IsolationForest sobre duas características (esperado: 3 de 3) e quantos dias ele marcou no total</li><li>Uma frase sobre por que a escolha de <code>contamination</code> importa aqui</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Para cada coluna, divida pelo valor esperado do dia da semana (<code>groupby(df.index.day_of_week).transform("median")</code>) e passe as duas razões como <code>X</code> do <code>IsolationForest</code>. Reutilize <code>FATORES_SEMANA</code> de <code>anomalias.py</code>.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+<figure class="codigo"><pre><code class="language-python">import numpy as np
+import pandas as pd
+from sklearn.ensemble import IsolationForest
+
+from assistente.anomalias import FATORES_SEMANA, detectar_anomalia
+
+rng = np.random.default_rng(7)
+indice = pd.date_range("2026-01-05", periods=120, freq="D")
+fator = np.array([FATORES_SEMANA[d] for d in indice.day_of_week])
+df = pd.DataFrame(
+    {"pedidos": 200 * fator * rng.normal(1, 0.05, 120), "ticket": 50 * rng.normal(1, 0.03, 120)},
+    index=indice,
+)
+
+# Três dias em que pedidos e ticket mudam em sentidos opostos e se compensam na receita.
+injetados = {indice[30]: (0.70, 1.43), indice[60]: (1.40, 0.714), indice[90]: (0.75, 1.33)}
+for dia, (f_pedidos, f_ticket) in injetados.items():
+    df.loc[dia, "pedidos"] *= f_pedidos
+    df.loc[dia, "ticket"] *= f_ticket
+df["receita"] = df["pedidos"] * df["ticket"]
+
+# 1) Detector univariado sobre a receita: não enxerga nada de errado.
+achados_mad = {a.data for a in detectar_anomalia(df["receita"], "mad", 3.5)}
+print("MAD na receita encontrou:", len(achados_mad &amp; set(injetados)), "de 3")
+
+# 2) IsolationForest sobre duas características: desvio relativo de pedidos e de ticket.
+esperado = df[["pedidos", "ticket"]].groupby(df.index.day_of_week).transform("median")
+razoes = df[["pedidos", "ticket"]] / esperado
+rotulos = IsolationForest(n_estimators=300, contamination=0.03, random_state=42).fit_predict(razoes)
+achados_if = set(df.index[rotulos == -1])
+print(
+    "IsolationForest em (pedidos, ticket) encontrou:",
+    len(achados_if &amp; set(injetados)),
+    "de 3",
+    f"| dias marcados: {len(achados_if)}",
+)
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-text">MAD na receita encontrou: 0 de 3
+IsolationForest em (pedidos, ticket) encontrou: 3 de 3 | dias marcados: 4
+</code></pre></figure>
+<p>A receita dos três dias fica praticamente igual (0,70 × 1,43 ≈ 1,00), então qualquer detector univariado sobre ela é cego. Em duas dimensões, esses dias estão longe da nuvem de pontos normais (pedidos muito abaixo ou acima, ticket na direção oposta) e o IsolationForest os isola com poucos cortes. Ele marcou 4 dias: os 3 injetados mais 1 falso positivo, o preço de <code>contamination=0,03</code> em 120 dias (3,6 dias, arredondado para cima). Se você tivesse pedido 0,10, marcaria 12 dias, com muito mais ruído. Este é o território em que o IsolationForest (ou outros métodos multivariados) justifica a complexidade, e o motivo de o MAD ser o padrão para uma série isolada.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d07-ex4-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d07-ex5">
+  <header><span class="nivel arquiteto">Pensamento de arquiteto</span><h4>Tabela de decisão: LLM ou ML clássico?</h4><span class="tempo">25 min</span></header>
+<p>Para cada cenário, decida entre <strong>ML clássico</strong>, <strong>LLM</strong> ou <strong>híbrido</strong>, e justifique em uma linha usando os critérios da tabela da teoria (tipo de dado, custo por volume, latência, determinismo, dados de treino, explicabilidade). Escreva antes de abrir a resposta-modelo.</p>
+<ol>
+  <li>Detectar dias anômalos em 3.000 séries de receita por loja, todo dia.</li>
+  <li>Classificar o sentimento de 200 avaliações de clientes por semana, sem nenhum dado rotulado.</li>
+  <li>Prever quais clientes vão cancelar, com 40 colunas tabulares e 2 anos de histórico rotulado.</li>
+  <li>Explicar ao diretor, em linguagem natural, por que a receita caiu na semana passada.</li>
+  <li>Extrair número do pedido e motivo da reclamação de e-mails escritos livremente.</li>
+</ol>
+  <details class="dica"><summary>Dica</summary></details>
+  <details class="solucao"><summary>Ver resposta-modelo</summary>
+<table>
+<thead><tr><th>Cenário</th><th>Decisão</th><th>Justificativa</th></tr></thead>
+<tbody>
+<tr><td>1. Anomalias em 3.000 séries</td><td>ML clássico</td><td>Dado numérico, alto volume (3.000 por dia), tarefa fixa. O custo e a latência de um LLM não se justificam e o determinismo ajuda a testar. MAD sazonal resolve com CPU.</td></tr>
+<tr><td>2. Sentimento de 200 avaliações, sem rótulos</td><td>LLM (modelo pequeno)</td><td>Texto em português, volume baixo, nenhum rótulo para treinar um modelo clássico. Com 200 por semana o custo é irrelevante. Se o volume crescesse para milhões, reavalie: treinar um classificador com rótulos gerados pelo LLM seria candidato.</td></tr>
+<tr><td>3. Churn com 40 colunas</td><td>ML clássico</td><td>Tabular com histórico rotulado: terreno de árvores de gradiente (<code>scikit-learn</code> ou similares), com baseline simples antes. O LLM não tem vantagem e custa mais.</td></tr>
+<tr><td>4. Explicar a queda ao diretor</td><td>Híbrido</td><td>O ML clássico mede (anomalia, decomposição por dimensão em SQL); o LLM escreve a explicação a partir dessas evidências, separando fato de hipótese. É o investigador do Dia 8.</td></tr>
+<tr><td>5. Extrair número do pedido e motivo</td><td>Híbrido (LLM com regra)</td><td>Texto livre pede LLM com saída estruturada para o motivo. O número do pedido, se tiver formato fixo, é mais barato e confiável com uma expressão regular, e a saída do LLM pode ser validada contra ela.</td></tr>
+</tbody>
+</table>
+<p>A regra geral: <strong>o ML clássico decide e mede; o LLM interpreta e comunica.</strong> Quando a entrada é número e a saída é número, comece sem LLM. Quando a entrada ou a saída é linguagem, o LLM entra na borda do sistema, e o miolo numérico continua sendo código determinístico e testável.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d07-ex5-ok" data-progress> Concluí este exercício</label>
+</article>
+</section>
+
+<!-- ============ ARMADILHAS ============ -->
+<section class="secao" id="armadilhas">
+<h2>Armadilhas comuns</h2>
+<details class="armadilha"><summary><code>Pandas4Warning: DatetimeIndex.dayofweek is deprecated</code> ao rodar os testes</summary>
+<p><strong>Causa:</strong> em versões recentes do pandas o atributo <code>.dayofweek</code> está em descontinuação e será removido. Muitos tutoriais ainda o usam.</p>
+<p><strong>Correção:</strong> use <code>.day_of_week</code>, que existe em todas as versões. O mesmo vale para avisos parecidos: leia a mensagem, ela costuma dizer o substituto.</p>
+</details>
+<details class="armadilha"><summary>O detector marca todo domingo (ou toda sexta) como anomalia</summary>
+<p><strong>Causa:</strong> a sazonalidade semanal não foi removida: <code>sazonal=False</code>, ou você comparou com uma mediana global (por exemplo, um z-score feito à mão em outro lugar).</p>
+<p><strong>Correção:</strong> mantenha <code>sazonal=True</code> (o padrão). Se ainda assim os fins de semana disparam, confira se o índice é realmente de datas e se há pelo menos 4 semanas de dados. A tabela do exemplo 4 mostra o custo de ignorar a sazonalidade: revocação de 0,85 para 0,38.</p>
+</details>
+<details class="armadilha"><summary><code>TypeError: A série precisa ter DatetimeIndex</code> logo após ler do BigQuery</summary>
+<p><strong>Causa:</strong> a coluna <code>dia</code> chegou como texto (ou objeto <code>date</code>) e o índice ficou do tipo <code>object</code>.</p>
+<p><strong>Correção:</strong> converta com <code>pd.to_datetime(df["dia"])</code> ao montar o índice, como faz <code>carregar_serie_receita</code>. Nunca "conserte" relaxando a validação: a validação é o que impede o detector de funcionar errado em silêncio.</p>
+</details>
+<details class="armadilha"><summary>O <code>IsolationForest</code> sempre acha anomalias, mesmo numa série limpa</summary>
+<p><strong>Causa:</strong> <code>contamination</code> é a fração de pontos que será marcada, não uma estimativa que o modelo calcula. Com 5%, 5% dos dias serão marcados haja ou não anomalia.</p>
+<p><strong>Correção:</strong> use o método <code>mad</code> como padrão e o <code>isolation_forest</code> só quando tiver várias métricas ou uma estimativa honesta da fração de anomalias. Nunca mostre a saída dele ao usuário sem avisar que a quantidade de alertas foi decidida pelo parâmetro.</p>
+</details>
+<details class="armadilha"><summary>Testes passam hoje e falham amanhã (ou mudam de máquina para máquina)</summary>
+<p><strong>Causa:</strong> aleatoriedade sem semente. A série sintética, a injeção ou o <code>IsolationForest</code> usaram um gerador sem <code>random_state</code>/<code>default_rng(semente)</code>.</p>
+<p><strong>Correção:</strong> toda função com aleatoriedade recebe uma semente e os testes a fixam. Para teste estatístico (limiar, sazonalidade), prefira asserções sobre <em>propriedades</em> com folga, calculadas em várias sementes, em vez de valores exatos.</p>
+</details>
+<details class="armadilha"><summary>A consulta de série devolve poucas linhas, ou o detector reclama de "Poucos dados"</summary>
+<p><strong>Causa:</strong> dataset defasado em relação a <code>CURRENT_DATE()</code>, janela pequena demais (o modo sazonal exige 28 dias) ou filtro de <code>status</code> com valor diferente do real.</p>
+<p><strong>Correção:</strong> rode <code>SELECT MIN(DATE(created_at)), MAX(DATE(created_at)) FROM ...order_items</code> e <code>SELECT status, COUNT(*) FROM ... GROUP BY 1</code>. Ajuste a janela ou a data de referência com base no que existe. Não culpe o detector antes de olhar os dados.</p>
+</details>
+</section>
+
+<!-- ============ ENTREVISTA ============ -->
+<section class="secao" id="entrevista">
+<h2>Perguntas de entrevista</h2>
+<details class="armadilha"><summary>Quando você usaria um modelo de ML clássico em vez de um LLM?</summary>
+<p>Quando os dados são tabulares ou numéricos, a tarefa é fixa e o volume é alto: previsão, classificação com rótulos, detecção de anomalias. Nesses casos o modelo clássico custa centavos, responde em milissegundos, é determinístico e se testa com teste unitário. O LLM entra onde a entrada ou a saída é linguagem ou onde não há dado rotulado. Na prática, desenho híbrido: o modelo clássico mede e o LLM explica, como no investigador de KPIs que construí.</p>
+</details>
+<details class="armadilha"><summary>Como você avalia um detector de anomalias se não há rótulos?</summary>
+<p>Fabrico o gabarito: injeto anomalias de magnitude conhecida numa série e meço precisão e revocação, variando o limiar e a magnitude. Faço isso em dados sintéticos, onde controlo a verdade, e sobre a série real, para checar o ruído real. Ressalvo que anomalias injetadas são mais fáceis que as reais, então o resultado é um teto, e que na série real as anomalias naturais contam como falso positivo.</p>
+</details>
+<details class="armadilha"><summary>Por que mediana e MAD em vez de média e desvio padrão?</summary>
+<p>Porque a média e o desvio são sensíveis aos extremos: uma anomalia grande os infla e se mascara. Mediana e MAD têm ponto de ruptura de 50%, isto é, toleram até metade dos dados contaminados. O escore robusto 0,6745 × (x − mediana) / MAD fica na mesma escala de um z-score para dados aproximadamente normais, e o limiar de 3,5 é a referência clássica.</p>
+</details>
+<details class="armadilha"><summary>Precisão ou revocação: qual priorizar num alerta de queda de receita?</summary>
+<p>Depende do custo de cada erro. Perder uma queda real custa receita, então começo com mais revocação. Mas alertas falsos em excesso fazem o time ignorar o canal. Resolvo com dois níveis: limiar alto para notificação ativa (alta precisão) e limiar baixo alimentando um relatório ou um agente investigador (alta revocação), onde o falso positivo custa pouco.</p>
+</details>
+<details class="armadilha"><summary>Como você separa treino e teste numa série temporal?</summary>
+<p>Sempre por tempo: treino no passado, teste no futuro, sem embaralhar. Embaralhar vaza dias vizinhos para o treino e infla a métrica. Se houver ajuste de hiperparâmetros, uso validação em janelas deslizantes (treina até t, valida em t+1, desliza) e um conjunto final intocado.</p>
+</details>
+</section>
+
+<!-- ============ ENTREGA ============ -->
+<section class="secao" id="entrega">
+<h2>Entregável e critério de saída</h2>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d07-f1" data-progress> <code>uv run ruff check .</code> e <code>uv run pytest -q</code> passam, README com diagrama e lista de dívida técnica no <code>DIARIO.md</code>.</label></li>
+  <li><label><input type="checkbox" id="d07-f2" data-progress> <code>src/assistente/anomalias.py</code> existe, com <code>detectar_anomalia(serie, metodo="mad", limiar=3.5)</code> e os métodos <code>mad</code> e <code>isolation_forest</code>.</label></li>
+  <li><label><input type="checkbox" id="d07-f3" data-progress> <code>tests/test_anomalias.py</code> passa (20 testes) com anomalias injetadas, e <code>scripts/avaliar_anomalias.py</code> roda e a tabela de limiar está no diário com a sua escolha de limiar justificada.</label></li>
+  <li><label><input type="checkbox" id="d07-f4" data-progress> Você consegue explicar em 2 minutos, sem olhar, quando usaria ML clássico em vez de LLM (exercício 5 feito antes de abrir a resposta).</label></li>
+  <li><label><input type="checkbox" id="d07-f5" data-progress> Você rodou o detector na série real do BigQuery e registrou o que achou, inclusive se não achou nada.</label></li>
+</ul>
+<p><strong>Commit sugerido:</strong></p>
+<figure class="codigo"><pre><code class="language-bash">git add -A
+git commit -m "dia 07: revisão da semana 1 e detecção de anomalias (mad e isolation_forest) com testes"
+</code></pre></figure>
+<h3>Diário do dia</h3>
+<textarea class="diario" id="d07-diario" rows="6" placeholder="O que aprendi, onde travei, o que fica para amanhã (5 linhas bastam). Anote o limiar que escolheu e por quê."></textarea>
+</section>
+
+<!-- ============ RECURSOS ============ -->
+<section class="secao" id="recursos">
+<h2>Recursos do dia</h2>
+<ul>
+  <li><a href="https://developers.google.com/machine-learning/crash-course" target="_blank" rel="noopener">Machine Learning Crash Course (Google)</a>: módulos de regressão, classificação e métricas.</li>
+  <li><a href="https://scikit-learn.org/stable/" target="_blank" rel="noopener">Documentação do scikit-learn</a>: procure <code>IsolationForest</code> e a seção de detecção de outliers.</li>
+  <li><a href="https://pandas.pydata.org/docs/" target="_blank" rel="noopener">Documentação do pandas</a>: <code>groupby</code>, <code>transform</code>, <code>asfreq</code>.</li>
+  <li><a href="https://docs.pytest.org" target="_blank" rel="noopener">Documentação do pytest</a>: <code>parametrize</code>, <code>monkeypatch</code>, <code>tmp_path</code>.</li>
+  <li><a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">Documentação do uv</a>: dependências de desenvolvimento (<code>uv add --dev</code>).</li>
+  <li>Pesquise: <em>How to Detect and Handle Outliers</em>, Iglewicz e Hoaglin (1993), a origem do z-score modificado e do limiar 3,5.</li>
+  <li>Pesquise: <em>Isolation Forest</em>, Liu, Ting e Zhou (2008), o artigo original.</li>
+  <li>Livro: <em>AI Engineering</em>, Chip Huyen (capítulos 1 e 2, como extra do plano).</li>
+</ul>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

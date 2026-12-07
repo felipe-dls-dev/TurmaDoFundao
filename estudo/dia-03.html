@@ -1,0 +1,1858 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dia 03 · Prompts, contexto e tool use: text-to-SQL v1</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="dia-03" data-dia="3" data-titulo="Prompts, contexto e tool use" data-tema="Um assistente que responde perguntas de negócio consultando o BigQuery, com SQL protegido" data-data="Qua 09/12" data-horas="4h">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Dia 3 · Qua 09/12 · 4h</p>
+  <h1>Prompts, contexto e tool use: text-to-SQL v1</h1>
+  <p class="dia-tema">O modelo escreve o SQL, o seu código decide se ele pode rodar, e o resultado volta para virar resposta.</p>
+</header>
+
+<!-- ============ OBJETIVO ============ -->
+<section class="secao" id="objetivo">
+<h2>Objetivo do dia</h2>
+<p>Até aqui o modelo só gerou texto. Hoje ele ganha <strong>mãos</strong>: uma ferramenta que consulta o BigQuery. O modelo não executa nada sozinho: ele <em>pede</em> uma consulta, o seu código a valida e roda, e o resultado volta para o modelo explicar. Você vai escrever esse loop <strong>à mão, sem framework</strong>, e a camada que o torna seguro: dry-run, tabelas permitidas, limite de bytes e de linhas. Esse é o coração de um sistema de IA que toca dados reais, e o que a maioria dos tutoriais pula: <em>o que impede o modelo de custar caro ou de apagar uma tabela</em>.</p>
+<h3>Ao fim do dia você...</h3>
+<ul class="ao-fim">
+  <li>✅ Pergunta "Qual categoria teve a maior receita no último trimestre?" pela linha de comando e recebe a resposta, o SQL usado e o custo.</li>
+  <li>✅ Gera <code>docs/schema_thelook.md</code> a partir do <code>INFORMATION_SCHEMA</code> (o esquema vem do código, não da memória).</li>
+  <li>✅ Tem um <code>validar_sql</code> que recusa DELETE, tabelas fora da lista, consultas caras e metadados, testado com um BigQuery falso.</li>
+  <li>✅ Expõe <code>POST /perguntar</code> na API e explica cada passo do loop (<code>stop_reason</code>, <code>tool_result</code>, <code>is_error</code>, limites).</li>
+</ul>
+<p><strong>Pré-requisitos:</strong> Dias 1 e 2 (<code>config.py</code>, <code>llm.py</code>, API e testes), projeto GCP com alerta de orçamento e <code>gcloud</code> instalado (veja o <a href="setup.html">pré-voo em setup.html</a>). <strong>Horas:</strong> 4h (1h de teoria e 3h de prática).</p>
+<aside class="callout custo"><strong class="callout-titulo">Custo do dia</strong>
+<p>Cada pergunta ao agente faz algumas chamadas ao modelo e uma ou duas consultas ao BigQuery: de poucos centavos a algumas dezenas de centavos de dólar no modelo grande, com as consultas dentro do 1 TB/mês gratuito do BigQuery enquanto o limite de bytes estiver ativo (confira os preços nas páginas oficiais). Os freios estão no código: <code>max_iteracoes</code>, <code>orcamento_usd</code> e <code>BQ_MAX_BYTES</code>. Testes e dry-run não custam nada.</p></aside>
+</section>
+
+<!-- ============ AGENDA ============ -->
+<section class="secao" id="agenda">
+<h2>Agenda do dia</h2>
+<ol class="agenda">
+  <li><span class="hora">1h</span><div><strong>Teoria</strong><p>Anatomia do prompt, contexto, few-shot, tool use, segurança do SQL e custo.</p></div></li>
+  <li><span class="hora">30min</span><div><strong>Setup do BigQuery e esquema</strong><p>Credenciais, <code>bq.py</code> testado com cliente falso, <code>gerar_schema.py</code>.</p></div></li>
+  <li><span class="hora">1h</span><div><strong>Prática 1: ferramenta segura</strong><p>Explorar o que é recusado, <code>prompts.py</code> e <code>ferramentas.py</code>.</p></div></li>
+  <li><span class="hora">1h30</span><div><strong>Prática 2: o loop do agente</strong><p><code>agente_sql.py</code> com testes, primeira pergunta real, freios, endpoint <code>/perguntar</code>.</p></div></li>
+  <li><span class="hora">+1-2h</span><div><strong>Extra (opcional)</strong><p>Exercícios 2 a 4 e leitura do capítulo de prompt engineering do <em>AI Engineering</em>.</p></div></li>
+</ol>
+</section>
+
+<!-- ============ TEORIA ============ -->
+<section class="secao" id="teoria">
+<h2>Teoria</h2>
+
+<h3>1. Anatomia de um prompt</h3>
+<p>Uma chamada à API tem três partes que você controla: o <code>system</code> (regras e contexto estáveis), as <code>messages</code> (a conversa, começando por uma mensagem do usuário) e as <code>tools</code> (o que o modelo pode pedir para você executar). Um bom prompt de sistema tem blocos com função clara, e cada um responde a uma pergunta que o modelo, que não lê a sua mente, não tem como adivinhar:</p>
+<table>
+<thead><tr><th>Bloco</th><th>Responde a</th><th>No prompt v1 do projeto</th></tr></thead>
+<tbody>
+<tr><td>Papel</td><td>Quem você é e para quem trabalha</td><td>"analista de dados sênior" de um e-commerce</td></tr>
+<tr><td>Tarefa e regras</td><td>O que fazer, o que nunca fazer, em caso de dúvida</td><td><code>&lt;regras&gt;</code>: use a ferramenta, só tabelas do esquema, declare interpretações</td></tr>
+<tr><td>Contexto</td><td>Os fatos de que a resposta depende</td><td><code>&lt;schema&gt;</code>: tabelas e colunas reais</td></tr>
+<tr><td>Formato</td><td>Como a resposta deve parecer</td><td><code>&lt;formato_da_resposta&gt;</code>: português, poucas frases, resultado primeiro</td></tr>
+<tr><td>Exemplos</td><td>Casos resolvidos (few-shot)</td><td>Nenhum na v1; o exercício 3 acrescenta</td></tr>
+<tr><td>Entrada variável</td><td>O que muda a cada chamada</td><td>Data de hoje e pergunta, na mensagem do usuário</td></tr>
+</tbody>
+</table>
+<p>Princípios que valem mais que truques: seja <strong>específico</strong> (diga "SQL padrão do BigQuery", não "SQL"); dê o <strong>motivo</strong> da regra ("selecione poucas colunas: o custo depende dos bytes lidos"), pois o modelo generaliza melhor uma regra explicada; prefira dizer o que fazer em vez de só o que evitar; e trate o prompt como código: versionado (<code>PROMPTS["v1"]</code>), com cada versão completa, para poder comparar versões medindo (Dia 4). Um prompt sem medição é opinião.</p>
+
+<h3>2. Engenharia de contexto: o que entra, em que ordem e com que cerca</h3>
+<p>O modelo só sabe o que está na janela de contexto. Projetar <em>o que colocar nela</em> importa mais que ajustar adjetivos. Para text-to-SQL, o contexto indispensável é o <strong>esquema real</strong> (nomes de tabelas e colunas com tipos), mais as regras de negócio que não estão no esquema ("receita exclui cancelados?", "o que é um cliente ativo?"). Sem o esquema, o modelo inventa colunas plausíveis; com o esquema errado ou desatualizado, o modelo erra com confiança. Por isso o esquema é <strong>gerado do código</strong> (<code>gerar_schema.py</code>), nunca copiado de memória.</p>
+<p>Decisões de projeto do <code>prompts.py</code>:</p>
+<ul>
+  <li><strong>Delimitadores XML</strong> (<code>&lt;regras&gt;</code>, <code>&lt;schema&gt;</code>): separam instruções de dados. Ajudam o modelo a não confundir uma coluna chamada "ignore" com uma ordem, e reduzem (não eliminam) o risco de injeção de prompt, tema do Dia 10.</li>
+  <li><strong>Estático no <code>system</code>, variável na mensagem do usuário.</strong> O prompt caching reaproveita um <em>prefixo</em> idêntico: se a data de hoje estivesse no <code>system</code>, o prefixo mudaria todo dia e o cache nunca acertaria. Por isso a data vai junto da pergunta.</li>
+  <li><strong>Só o necessário no esquema.</strong> A tabela <code>events</code> fica fora de propósito: o que o modelo não vê, ele não consulta (e ainda há a trava em código, veja a seção 7). Cada tabela a mais custa tokens em toda chamada e abre superfície de erro.</li>
+  <li><strong>Dados longos antes, pergunta no fim.</strong> Quando há muito material (esquema, documentos), a pergunta ao final da entrada tende a render melhor. O nosso <code>system</code> carrega o esquema e a pergunta vem na última mensagem.</li>
+</ul>
+<p>E quando o esquema não cabe? Um dataset com centenas de tabelas não entra inteiro na janela, e mesmo que entrasse o excesso dilui a atenção do modelo e encarece cada chamada. As saídas são curar um subconjunto (o que fazemos aqui), descrever só as tabelas relevantes para a pergunta ou <em>recuperar</em> a descrição sob demanda por busca, o que os Dias 5 e 6 constroem.</p>
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p><code>docs/schema_thelook.md</code> é o dicionário de dados que você daria a um analista novo. A diferença: o analista pergunta quando tem dúvida; o modelo preenche a lacuna com um palpite. A seção "Notas de negócio" do arquivo (valores de <code>status</code>, período coberto) é onde você escreve o que o analista aprenderia na primeira semana.</p></aside>
+
+<h3>3. Few-shot: ensinar por exemplo</h3>
+<p><strong>Few-shot</strong> é incluir no prompt alguns pares pergunta-resposta resolvidos. Funciona bem para fixar formato e convenções ("sempre exclua pedidos cancelados da receita", "use <code>EXTRACT</code> para anos") que são difíceis de descrever e fáceis de mostrar. Os riscos são reais: o modelo <strong>copia a estrutura do exemplo</strong> mesmo quando a pergunta pede outra; exemplos todos do mesmo tipo enviesam o resultado; e cada exemplo custa tokens em toda chamada. Regras de uso: poucos (2 a 5), variados, corretos (verifique cada SQL de exemplo no BigQuery) e dentro de delimitadores próprios. A v1 do projeto não tem exemplos <em>de propósito</em>: assim o Dia 4 mede o ganho de cada acréscimo (v2, v3) contra uma linha de base, em vez de você acreditar que ajudou.</p>
+
+<h3>4. Tool use, passo a passo</h3>
+<p>A API <strong>não tem memória e o modelo não executa nada</strong>. Quando o modelo "usa uma ferramenta", ele devolve um bloco estruturado dizendo "quero chamar <code>executar_sql_seguro</code> com este <code>sql</code>", e para. Quem executa é o seu código. Quem dá continuidade é você, reenviando <strong>todo o histórico</strong> mais o resultado. A sequência:</p>
+<pre class="diagrama">Chamada 1   você ──► [system + tools] + user: "Data de hoje... Pergunta: ..."
+            modelo ◄── assistant: [texto, tool_use(id=A, sql=...)]   stop_reason = tool_use
+                         │
+            seu código executa a ferramenta (valida, roda, limita)
+                         │
+Chamada 2   você ──► histórico anterior
+                     + assistant: [texto, tool_use(id=A, ...)]        (o turno inteiro, intacto)
+                     + user:      [tool_result(tool_use_id=A, content, is_error)]
+            modelo ◄── assistant: [texto final]                       stop_reason = end_turn</pre>
+<p>O que o seu loop precisa saber, em ordem:</p>
+<table>
+<thead><tr><th><code>stop_reason</code></th><th>Significa</th><th>O que o código faz</th></tr></thead>
+<tbody>
+<tr><td><code>tool_use</code></td><td>O modelo pediu uma ou mais ferramentas</td><td>Executa <em>cada</em> bloco, devolve <em>uma</em> mensagem de usuário com todos os <code>tool_result</code>, chama de novo</td></tr>
+<tr><td><code>end_turn</code></td><td>O modelo terminou</td><td>O texto é a resposta final; sai do loop</td></tr>
+<tr><td><code>max_tokens</code></td><td>Cortado no meio (o raciocínio também conta)</td><td>Resposta incompleta: sinalize erro, não finja que está completa</td></tr>
+<tr><td><code>refusal</code></td><td>O modelo recusou (chega como HTTP 200)</td><td>Verifique antes de ler o conteúdo; trate como falha de negócio</td></tr>
+</tbody>
+</table>
+<p>Quatro detalhes que quebram iniciantes: (1) o turno do assistente volta <strong>inteiro</strong> para o histórico (inclui blocos de raciocínio que o modelo precisa ver de novo); (2) cada <code>tool_result</code> carrega o <code>tool_use_id</code> do pedido correspondente; (3) o modelo pode pedir <strong>várias ferramentas no mesmo turno</strong>: todos os resultados vão numa só mensagem; (4) <code>is_error: true</code> avisa que a ferramenta falhou: o modelo lê a mensagem e costuma se corrigir. Uma exceção Python que derruba o loop desperdiça essa chance de autocorreção, por isso <code>ferramentas.executar</code> <em>nunca levanta</em>: converte tudo em texto com <code>is_error</code>.</p>
+<p>Uma regra de formato que a API cobra: na mensagem de usuário com os resultados, os blocos <code>tool_result</code> vêm <strong>antes</strong> de qualquer texto, e cada um responde a um <code>tool_use</code> da mensagem anterior, em qualquer ordem. Quem amarra pedido e resposta é o <code>tool_use_id</code>, não a posição.</p>
+
+<h3>5. Forçar o uso da ferramenta: o que não existe e como contornar</h3>
+<p>Em APIs mais antigas, <code>tool_choice</code> permitia obrigar o modelo a chamar uma ferramenta específica. Nos modelos 5.5 esse modo forçado <strong>não existe</strong>: as variantes que forçam (<code>any</code> e <code>tool</code>) devolvem erro 400, e só resta o modo automático, em que o modelo decide. O que fazer então:</p>
+<ul>
+  <li><strong>Instrução no prompt:</strong> "Para obter qualquer número, use a ferramenta. Nunca invente valores" (está na v1), e uma <strong>descrição de ferramenta</strong> que diz quando e como usá-la. A descrição é prompt: o modelo a lê toda vez.</li>
+  <li><strong><code>strict: true</code></strong> na definição da ferramenta: os argumentos que o modelo envia são obrigados a respeitar o JSON Schema (tipos, campos obrigatórios, <code>enum</code>). Isso garante <em>forma</em>, não <em>conteúdo</em>: um <code>sql</code> sintaticamente string pode ser um SQL péssimo.</li>
+  <li><strong>Saída estruturada</strong> (<code>messages.parse</code>, Dia 2) quando o que você quer não é uma ação, mas uma resposta com formato garantido.</li>
+  <li><strong>Verificação em código:</strong> não confie na obediência. O nosso agente aceita um <code>end_turn</code> sem nenhuma consulta feita; uma trava possível é recusar respostas numéricas sem pelo menos uma consulta bem-sucedida. O Dia 4 mede com que frequência isso acontece.</li>
+</ul>
+
+<h3>6. Desenhar a ferramenta como se fosse uma API para um colega apressado</h3>
+<p>O modelo é o "usuário" da sua ferramenta, e lê apenas o nome, a descrição, o schema e as mensagens de erro. Princípios aplicados em <code>ferramentas.py</code>:</p>
+<ul>
+  <li><strong>Nome e descrição dizem quando usar e o que esperar:</strong> aceita só SELECT, devolve JSON, teto de 1.000 linhas, "agregue no SQL em vez de listar linhas".</li>
+  <li><strong>Erros escritos para o modelo.</strong> "Tabelas não permitidas: ...events. Permitidas: ..." vale mais que "erro 400": diz o que mudar. Mensagens de erro são prompt.</li>
+  <li><strong>Resultados concisos.</strong> Cada token do resultado é reenviado a cada iteração. O resultado volta como listas de valores (os nomes das colunas aparecem uma vez), sem espaços, com teto de caracteres. Despejar 1.000 linhas cruas gasta contexto e piora a resposta.</li>
+  <li><strong>Menor privilégio.</strong> A ferramenta só lê, e só as tabelas permitidas. Se amanhã o agente precisar escrever, é <em>outra</em> ferramenta, com outra aprovação.</li>
+  <li><strong>Registro único.</strong> Uma tabela <code>REGISTRO</code> de ferramentas (nome, descrição, schema, função). A mesma definição atende o agente de hoje, o agente investigador do Dia 8 e o servidor MCP do Dia 9.</li>
+</ul>
+
+<h3>7. Segurança do SQL gerado: defesa em profundidade</h3>
+<p>O SQL vem de um modelo que lê texto de terceiros (perguntas de usuários, e depois documentos e linhas de tabelas): ele <strong>pode ser induzido</strong> a gerar qualquer coisa. Instruir "nunca use DELETE" no prompt reduz erros honestos, mas <strong>não é controle de segurança</strong>: quem manda no que roda é o código. A defesa são camadas independentes, cada uma assumindo que as outras podem falhar:</p>
+<table>
+<thead><tr><th>Camada</th><th>Mecanismo</th><th>Barra</th></tr></thead>
+<tbody>
+<tr><td>1. Validação por dry-run</td><td><code>QueryJobConfig(dry_run=True, use_query_cache=False)</code>: o BigQuery analisa a consulta sem executá-la nem cobrar</td><td><code>statement_type != "SELECT"</code> (DELETE, DROP, scripts), <code>referenced_tables</code> fora da lista, <code>total_bytes_processed</code> acima do limite, erro de sintaxe</td></tr>
+<tr><td>2. Execução com teto</td><td><code>maximum_bytes_billed</code> e <code>job.result(max_results=...)</code></td><td>Consulta que passou na estimativa mas leu mais; resultado gigante</td></tr>
+<tr><td>3. Credencial mínima</td><td>Conta com <code>roles/bigquery.jobUser</code> e dataset somente leitura (Dia 12)</td><td>Tudo o que as camadas 1 e 2 deixarem escapar</td></tr>
+<tr><td>4. Bloqueio de metadados</td><td>Regex para <code>INFORMATION_SCHEMA</code> e <code>__TABLES__</code></td><td>Metadados que não aparecem de forma confiável em <code>referenced_tables</code> (o Dia 10 troca por análise sintática)</td></tr>
+</tbody>
+</table>
+<p>Por que olhar o <strong><code>statement_type</code> do dry-run</strong> e não "o texto começa com SELECT"? Porque o texto engana: comentários antes do comando, <code>WITH ... DELETE</code>, vários comandos separados por ponto e vírgula, caixa mista. O BigQuery já analisou a instrução e informa o que ela realmente é. E por que o limite de linhas vai em <code>max_results</code> e não num <code>LIMIT</code> concatenado ao SQL? Porque concatenar texto em SQL é a origem da injeção de SQL e porque <strong><code>LIMIT</code> não reduz os bytes lidos</strong>: no BigQuery você paga pelas colunas lidas, não pelas linhas devolvidas. O código pede uma linha a mais (<code>limite + 1</code>) só para saber se o resultado foi cortado, e sinaliza <code>truncado</code>.</p>
+<aside class="callout perigo"><strong class="callout-titulo">O prompt não é uma barreira</strong>
+<p>Tudo o que o modelo lê pode tentar mudar o que ele faz. Nunca coloque uma restrição de segurança <em>apenas</em> no texto do prompt. A tabela <code>users</code> do dataset tem dados pessoais (sintéticos aqui, reais no seu futuro): o Dia 10 restringe colunas sensíveis em código e executa ataques de verdade contra esta camada.</p></aside>
+
+<h3>8. Custo: BigQuery e o loop</h3>
+<p><strong>No BigQuery</strong> (modelo sob demanda) você paga por <em>bytes lidos</em>. Como o armazenamento é colunar, <code>SELECT *</code> lê todas as colunas, e <code>SELECT category, sale_price</code> lê duas. Filtros por data só economizam em tabelas particionadas (ou clusterizadas). O dry-run mostra o número antes de gastar, e <code>maximum_bytes_billed</code> faz o BigQuery <em>recusar</em> a consulta que ultrapassar o teto. O plano gratuito mensal cobre o curso com folga quando há esse limite (confirme os valores em <a href="https://cloud.google.com/bigquery/docs" target="_blank" rel="noopener">cloud.google.com/bigquery/docs</a>).</p>
+<p><strong>No loop</strong>, o custo cresce de um jeito traiçoeiro. Cada iteração reenvia o histórico inteiro, então a entrada da chamada <em>k</em> inclui tudo das chamadas anteriores. Uma estimativa ilustrativa de uma pergunta com três chamadas (esquema de cerca de 1.500 tokens no <code>system</code>, entradas de 1.800, 2.400 e 2.900 tokens, 750 tokens de saída no total, modelo grande a US$ 4 por milhão de entrada e US$ 20 por milhão de saída): 7.100 × 4 / 1.000.000 + 750 × 20 / 1.000.000 ≈ US$ 0,028 + US$ 0,015 = <strong>US$ 0,043</strong>. Sem freios, um agente preso num erro pode repetir isso dezenas de vezes. Daí os três freios do código: <strong>limite de iterações</strong> (8), <strong>orçamento em dólares por pergunta</strong> (0,50) e <strong>resultados compactos</strong>. Os dois primeiros transformam "pode custar muito" em "custa no máximo isto". Dois alívios para depois: <code>effort</code> menor em perguntas simples e prompt caching (Dia 11), que só funciona porque o <code>system</code> é estável.</p>
+<p>Por fim, a pergunta que o plano faz sobre o <code>LIMIT</code> obrigatório: aqui ele é aplicado <em>na leitura</em> (<code>max_results</code>), que protege a memória e o contexto do modelo; quem protege o <em>bolso</em> é o limite de bytes.</p>
+</section>
+
+<!-- ============ EXEMPLOS ============ -->
+<section class="secao" id="exemplos">
+<h2>Exemplos comentados</h2>
+<p>Esta é a ordem de construção (e a ordem de dependência): esquema → prompt → camada segura do BigQuery → ferramenta → loop → API. Cada arquivo abaixo é o arquivo real do projeto, testado.</p>
+
+<h3>Exemplo 1: o esquema gerado e o prompt v1</h3>
+<figure class="codigo" data-arquivo="scripts/gerar_schema.py"><pre><code class="language-python">"""Gera docs/schema_thelook.md a partir do INFORMATION_SCHEMA.COLUMNS do BigQuery.
+
+O esquema vem do CÓDIGO (do próprio BigQuery), não da memória de ninguém: nome e tipo de cada
+coluna são sempre os reais. O arquivo é usado no prompt (Dia 3) e como fonte do RAG (Dia 6).
+
+Custo: uma consulta de metadados (fração de centavo), limitada por BQ_MAX_BYTES.
+Uso:   uv run python scripts/gerar_schema.py
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from google.cloud import bigquery
+
+from assistente.bq import get_bq_client
+from assistente.config import BQ_DATASET, BQ_MAX_BYTES, TABELAS_PERMITIDAS
+
+SAIDA = Path(__file__).resolve().parents[1] / "docs" / "schema_thelook.md"
+
+# Tudo abaixo deste marcador é preservado quando o arquivo é regerado: é o lugar das suas notas.
+MARCADOR = "&lt;!-- NOTAS MANUAIS: tudo abaixo desta linha é preservado quando o arquivo é regerado --&gt;"
+NOTAS_PADRAO = """\
+## Notas de negócio (preencha depois de conferir os dados)
+
+- Valores de `status` observados: (rode SELECT status, COUNT(*) ... GROUP BY 1 e anote aqui)
+- Período coberto pelos dados: (rode SELECT MIN(created_at), MAX(created_at) e anote aqui)
+"""
+
+# Este script usa o cliente direto: a ferramenta do agente BLOQUEIA INFORMATION_SCHEMA de propósito.
+SQL_COLUNAS = f"""
+SELECT table_name, column_name, data_type, ordinal_position
+FROM `{BQ_DATASET}.INFORMATION_SCHEMA.COLUMNS`
+ORDER BY table_name, ordinal_position
+"""
+
+
+def buscar_colunas() -&gt; list[dict]:
+    config = bigquery.QueryJobConfig(maximum_bytes_billed=BQ_MAX_BYTES)
+    job = get_bq_client().query(SQL_COLUNAS, job_config=config)
+    return [dict(linha) for linha in job.result()]
+
+
+def renderizar(colunas: list[dict], permitidas: set[str] = TABELAS_PERMITIDAS) -&gt; str:
+    """Monta o Markdown. Só entram tabelas permitidas: o que o modelo não vê, ele não consulta."""
+    por_tabela: dict[str, list[dict]] = {}
+    for c in colunas:
+        if c["table_name"] in permitidas:
+            por_tabela.setdefault(c["table_name"], []).append(c)
+
+    linhas = [
+        f"# Esquema do dataset `{BQ_DATASET}`",
+        "",
+        "Gerado por scripts/gerar_schema.py a partir de INFORMATION_SCHEMA.COLUMNS.",
+        f"Use sempre o nome completo da tabela entre crases, ex.: `{BQ_DATASET}.orders`.",
+        "",
+    ]
+    for tabela in sorted(por_tabela):
+        linhas.append(f"## {tabela}")
+        for c in sorted(por_tabela[tabela], key=lambda c: c["ordinal_position"]):
+            linhas.append(f"- {c['column_name']} ({c['data_type']})")
+        linhas.append("")
+    return "\n".join(linhas)
+
+
+def notas_preservadas(caminho: Path) -&gt; str:
+    """Devolve o que estava depois do marcador no arquivo anterior (ou o modelo de notas)."""
+    if caminho.exists():
+        texto = caminho.read_text(encoding="utf-8")
+        if MARCADOR in texto:
+            return texto.split(MARCADOR, 1)[1].lstrip("\n")
+    return NOTAS_PADRAO
+
+
+def main() -&gt; None:
+    try:
+        colunas = buscar_colunas()
+    except RuntimeError as erro:  # credenciais ausentes (veja get_bq_client)
+        raise SystemExit(str(erro)) from erro
+    encontradas = {c["table_name"] for c in colunas}
+    ausentes = sorted(TABELAS_PERMITIDAS - encontradas)
+    if ausentes:
+        print(f"ATENÇÃO: tabelas esperadas que não vieram do BigQuery: {ausentes}")
+    conteudo = renderizar(colunas) + "\n" + MARCADOR + "\n\n" + notas_preservadas(SAIDA)
+    SAIDA.parent.mkdir(parents=True, exist_ok=True)
+    SAIDA.write_text(conteudo, encoding="utf-8", newline="\n")
+    print(f"Escrito {SAIDA} ({len(colunas)} colunas lidas, {len(encontradas)} tabelas no dataset)")
+
+
+if __name__ == "__main__":
+    main()
+</code></pre></figure>
+<p>Dois cuidados no script: ele usa o cliente do BigQuery <em>diretamente</em> (a ferramenta do agente bloqueia <code>INFORMATION_SCHEMA</code> de propósito), e só escreve no arquivo as tabelas da lista permitida. O marcador <code>NOTAS MANUAIS</code> preserva o que você escrever abaixo dele quando regerar o esquema. O formato do arquivo (trecho ilustrativo; os nomes e tipos reais vêm do <em>seu</em> BigQuery):</p>
+<figure class="codigo" data-arquivo="docs/schema_thelook.md (trecho)"><pre><code class="language-markdown"># Esquema do dataset `bigquery-public-data.thelook_ecommerce`
+
+Gerado por scripts/gerar_schema.py a partir de INFORMATION_SCHEMA.COLUMNS.
+
+## order_items
+- id (INT64)
+- order_id (INT64)
+- status (STRING)
+- created_at (TIMESTAMP)
+- sale_price (FLOAT64)
+...
+</code></pre></figure>
+<figure class="codigo" data-arquivo="src/assistente/prompts.py"><pre><code class="language-python">"""Prompts do sistema. Cada versão é um texto COMPLETO, para podermos compará-las (Dia 4).
+
+O system prompt é montado só com conteúdo ESTÁTICO (regras + esquema). Dados que mudam a
+cada chamada, como a data de hoje, vão na mensagem do usuário: assim o início do prompt é
+sempre idêntico e o prompt caching (Dia 11) consegue reaproveitá-lo.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from assistente.config import BQ_DATASET
+
+# docs/schema_thelook.md é gerado por scripts/gerar_schema.py a partir do INFORMATION_SCHEMA.
+CAMINHO_SCHEMA = Path(__file__).resolve().parents[2] / "docs" / "schema_thelook.md"
+
+PROMPT_V1 = """\
+Você é um analista de dados sênior. Responde perguntas de negócio de um e-commerce \
+consultando o BigQuery.
+
+&lt;regras&gt;
+- Para obter qualquer número, use a ferramenta executar_sql_seguro. Nunca invente valores.
+- Escreva SQL padrão do BigQuery: uma única instrução SELECT.
+- Use somente as tabelas descritas em &lt;schema&gt;, sempre com o nome completo entre crases,
+  por exemplo `{{DATASET}}.orders`.
+- Selecione apenas as colunas necessárias: o custo da consulta depende dos bytes lidos.
+- Se a ferramenta devolver erro, leia a mensagem, corrija o SQL e tente de novo.
+- Se a pergunta for ambígua (por exemplo, o que conta como "receita" ou o que é
+  "último trimestre"), escolha a interpretação mais comum e DECLARE-A na resposta.
+- Se os dados não permitirem responder, diga isso claramente em vez de chutar.
+&lt;/regras&gt;
+
+&lt;formato_da_resposta&gt;
+Responda em português, em poucas frases: primeiro o resultado, depois uma explicação curta
+de como foi calculado. Não repita o SQL inteiro: ele é devolvido à parte.
+&lt;/formato_da_resposta&gt;
+
+&lt;schema&gt;
+{{SCHEMA}}
+&lt;/schema&gt;
+"""
+
+PROMPTS: dict[str, str] = {"v1": PROMPT_V1}
+
+
+def carregar_schema() -&gt; str:
+    """Lê o esquema gerado. Falha com instrução clara se o arquivo ainda não existe."""
+    if not CAMINHO_SCHEMA.exists():
+        raise FileNotFoundError(
+            f"{CAMINHO_SCHEMA} não existe. Gere com: uv run python scripts/gerar_schema.py"
+        )
+    return CAMINHO_SCHEMA.read_text(encoding="utf-8").strip()
+
+
+def montar_system(versao: str = "v1") -&gt; str:
+    """Devolve o system prompt da versão pedida, já com dataset e esquema preenchidos."""
+    if versao not in PROMPTS:
+        raise KeyError(f"Versão de prompt desconhecida: {versao!r}. Disponíveis: {sorted(PROMPTS)}")
+    # .replace (e não .format) para não quebrar quando um prompt tiver chaves de JSON.
+    return PROMPTS[versao].replace("{{DATASET}}", BQ_DATASET).replace("{{SCHEMA}}", carregar_schema())
+</code></pre></figure>
+<p>O <code>.replace</code> (e não <code>.format</code>) evita que chaves de JSON dentro de um prompt futuro quebrem a montagem. <code>montar_system</code> falha com uma instrução clara se o esquema ainda não foi gerado.</p>
+
+<h3>Exemplo 2: <code>bq.py</code>, a camada segura</h3>
+<figure class="codigo" data-arquivo="src/assistente/bq.py"><pre><code class="language-python">"""Acesso SEGURO ao BigQuery: validação por dry-run e execução com limites.
+
+Defesa em profundidade (três camadas, nenhuma confia na outra):
+  1. validar_sql: dry-run (não executa nada, não cobra) confere tipo, bytes e tabelas;
+  2. executar_sql_seguro: `maximum_bytes_billed` e limite de linhas na própria execução;
+  3. credencial só leitura (conta de serviço com roles/bigquery.jobUser, no Dia 12).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from functools import lru_cache
+
+from google.api_core.exceptions import GoogleAPICallError
+from google.auth.exceptions import DefaultCredentialsError
+from google.cloud import bigquery
+
+from assistente.config import (
+    BQ_DATASET,
+    BQ_LIMITE_LINHAS,
+    BQ_MAX_BYTES,
+    GCP_PROJECT,
+    TABELAS_PERMITIDAS,
+)
+
+TIMEOUT_S = 60
+_PROJETO, _DATASET = BQ_DATASET.split(".")  # "bigquery-public-data", "thelook_ecommerce"
+
+# Tabelas de metadados não aparecem de forma confiável em `referenced_tables`.
+# Bloqueio simples por texto; o Dia 10 troca por análise sintática com sqlglot.
+_METADADOS = re.compile(r"information_schema|__tables__", re.IGNORECASE)
+
+
+class SQLInvalido(Exception):
+    """SQL rejeitado. A mensagem é escrita para o MODELO ler e corrigir a consulta."""
+
+
+@dataclass
+class ValidacaoSQL:
+    ok: bool
+    motivo: str | None
+    bytes_estimados: int
+    tabelas: list[str]
+
+
+@dataclass
+class ResultadoSQL:
+    colunas: list[str]
+    linhas: list[dict]
+    bytes_processados: int
+    sql_executado: str
+    truncado: bool  # True se existiam mais linhas do que o limite
+
+
+@lru_cache(maxsize=1)
+def get_bq_client() -&gt; bigquery.Client:
+    """Cliente único. Usa as credenciais de `gcloud auth application-default login`."""
+    try:
+        return bigquery.Client(project=GCP_PROJECT)
+    except DefaultCredentialsError as erro:
+        raise RuntimeError(
+            "Credenciais do Google não encontradas. Rode: gcloud auth application-default login"
+        ) from erro
+
+
+def _formatar_bytes(n: int) -&gt; str:
+    return f"{n / 1_000_000_000:.2f} GB" if n &gt;= 1_000_000_000 else f"{n / 1_000_000:.1f} MB"
+
+
+def _rejeitar(motivo: str, bytes_estimados: int = 0, tabelas: list[str] | None = None) -&gt; ValidacaoSQL:
+    return ValidacaoSQL(False, motivo, bytes_estimados, tabelas or [])
+
+
+def validar_sql(sql: str) -&gt; ValidacaoSQL:
+    """Valida o SQL com um dry-run. Não executa a consulta e não gera custo.
+
+    O dry-run roda com `use_query_cache=False` para que a estimativa de bytes
+    reflita o custo real, e não um acerto de cache.
+    """
+    sql = sql.strip()
+    if not sql:
+        return _rejeitar("O SQL está vazio.")
+    if _METADADOS.search(sql):
+        return _rejeitar(
+            "Consultas a INFORMATION_SCHEMA ou __TABLES__ não são permitidas. "
+            "Use o esquema descrito no prompt."
+        )
+
+    config = bigquery.QueryJobConfig(dry_run=True, use_query_cache=False)
+    try:
+        job = get_bq_client().query(sql, job_config=config)
+    except GoogleAPICallError as erro:  # sintaxe inválida, coluna inexistente, sem permissão...
+        return _rejeitar(f"O BigQuery rejeitou a consulta: {erro.message}")
+
+    referenciadas = list(job.referenced_tables or [])
+    tabelas = sorted(f"{t.project}.{t.dataset_id}.{t.table_id}" for t in referenciadas)
+    bytes_estimados = job.total_bytes_processed or 0
+
+    if job.statement_type != "SELECT":
+        return _rejeitar(
+            f"Só consultas SELECT são permitidas (tipo detectado: {job.statement_type}).",
+            bytes_estimados, tabelas,
+        )
+
+    proibidas = [
+        f"{t.project}.{t.dataset_id}.{t.table_id}"
+        for t in referenciadas
+        if not (t.project == _PROJETO and t.dataset_id == _DATASET and t.table_id in TABELAS_PERMITIDAS)
+    ]
+    if proibidas:
+        return _rejeitar(
+            f"Tabelas não permitidas: {', '.join(sorted(proibidas))}. "
+            f"Permitidas: {', '.join(sorted(TABELAS_PERMITIDAS))} em {BQ_DATASET}.",
+            bytes_estimados, tabelas,
+        )
+
+    if bytes_estimados &gt; BQ_MAX_BYTES:
+        return _rejeitar(
+            f"A consulta leria {_formatar_bytes(bytes_estimados)} e o limite é "
+            f"{_formatar_bytes(BQ_MAX_BYTES)}. Selecione menos colunas ou filtre por data.",
+            bytes_estimados, tabelas,
+        )
+
+    return ValidacaoSQL(True, None, bytes_estimados, tabelas)
+
+
+def executar_sql_seguro(sql: str, limite_linhas: int = BQ_LIMITE_LINHAS) -&gt; ResultadoSQL:
+    """Valida e executa um SELECT. Levanta SQLInvalido(motivo) se algo for rejeitado.
+
+    CUSTA DINHEIRO (limitado): no máximo BQ_MAX_BYTES lidos por consulta.
+    O limite de linhas é aplicado na LEITURA do resultado (`max_results`), não no SQL:
+    LIMIT não reduz os bytes lidos no BigQuery.
+    """
+    validacao = validar_sql(sql)
+    if not validacao.ok:
+        raise SQLInvalido(validacao.motivo)
+
+    limite = max(1, min(limite_linhas, BQ_LIMITE_LINHAS))
+    config = bigquery.QueryJobConfig(maximum_bytes_billed=BQ_MAX_BYTES)
+    try:
+        job = get_bq_client().query(sql, job_config=config)
+        # Pede UMA linha a mais só para descobrir se o resultado foi cortado.
+        iterador = job.result(max_results=limite + 1, timeout=TIMEOUT_S)
+        linhas = [dict(linha) for linha in iterador]
+    except GoogleAPICallError as erro:
+        raise SQLInvalido(f"Falha ao executar a consulta: {erro.message}") from erro
+    except TimeoutError as erro:
+        raise SQLInvalido(f"A consulta passou de {TIMEOUT_S}s. Simplifique ou filtre mais.") from erro
+
+    return ResultadoSQL(
+        colunas=[campo.name for campo in iterador.schema],
+        linhas=linhas[:limite],
+        bytes_processados=job.total_bytes_processed or 0,
+        sql_executado=sql.strip(),
+        truncado=len(linhas) &gt; limite,
+    )
+</code></pre></figure>
+<p>Leia na ordem em que o SQL do modelo é julgado: vazio → metadados (regex, sem chamar a rede) → dry-run (o BigQuery rejeita sintaxe e colunas inexistentes) → tipo → tabelas → bytes → só então <code>executar_sql_seguro</code> roda de verdade, com <code>maximum_bytes_billed</code>. Todas as mensagens de rejeição são escritas <strong>para o modelo ler</strong>: dizem o que mudar.</p>
+<aside class="callout custo"><strong class="callout-titulo">Custo</strong>
+<p><code>validar_sql</code> não custa nada (dry-run). <code>executar_sql_seguro</code> custa no máximo <code>BQ_MAX_BYTES</code> (1 GB por padrão) por consulta. Se quiser um teto menor enquanto estuda, defina <code>BQ_MAX_BYTES</code> no <code>.env</code>.</p></aside>
+
+<h3>Exemplo 3: <code>ferramentas.py</code>, o registro</h3>
+<figure class="codigo" data-arquivo="src/assistente/ferramentas.py"><pre><code class="language-python">"""Registro (registry) de ferramentas que o agente pode chamar.
+
+Cada ferramenta tem um nome, uma descrição (o modelo lê!), um JSON Schema dos
+argumentos e uma função que devolve SEMPRE uma string. A mesma implementação
+atende o agente (Dias 3 e 8) e o servidor MCP (Dia 9).
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from assistente import bq
+from assistente.bq import SQLInvalido
+
+MAX_CHARS_RESULTADO = 20_000  # teto de segurança para qualquer ferramenta
+ORCAMENTO_CHARS_LINHAS = 15_000  # parte do teto reservada às linhas de dados
+
+
+@dataclass(frozen=True)
+class Ferramenta:
+    nome: str
+    descricao: str
+    schema: dict  # JSON Schema: type object, additionalProperties False, required
+    funcao: Callable[..., str]  # recebe **entrada, devolve string (texto ou JSON)
+    somente_leitura: bool = True
+
+
+REGISTRO: dict[str, Ferramenta] = {}
+
+
+def registrar(f: Ferramenta) -&gt; None:
+    """Adiciona uma ferramenta ao registro. Nome repetido é erro de programação."""
+    if f.nome in REGISTRO:
+        raise ValueError(f"Ferramenta já registrada: {f.nome}")
+    REGISTRO[f.nome] = f
+
+
+def definicoes(nomes: list[str] | None = None) -&gt; list[dict]:
+    """Definições no formato da API (`tools=`). Ordem estável: ajuda o prompt caching."""
+    selecionadas = sorted(REGISTRO) if nomes is None else nomes
+    return [
+        {
+            "name": REGISTRO[n].nome,
+            "description": REGISTRO[n].descricao,
+            "input_schema": REGISTRO[n].schema,
+            "strict": True,  # o modelo é obrigado a respeitar o schema dos argumentos
+        }
+        for n in selecionadas
+    ]
+
+
+def executar(nome: str, entrada: dict[str, Any]) -&gt; tuple[str, bool]:
+    """Executa uma ferramenta e devolve (conteúdo, is_error).
+
+    NUNCA levanta exceção: todo erro vira texto com `is_error=True`, para o modelo
+    ler a mensagem e se corrigir. Quem chama decide o que fazer com isso.
+    """
+    ferramenta = REGISTRO.get(nome)
+    if ferramenta is None:
+        return f"Ferramenta desconhecida: {nome!r}. Disponíveis: {', '.join(sorted(REGISTRO))}.", True
+    try:
+        conteudo = ferramenta.funcao(**entrada)
+    except SQLInvalido as erro:
+        return str(erro), True  # mensagem já escrita para o modelo
+    except TypeError as erro:  # argumento ausente ou inesperado
+        return f"Argumentos inválidos para {nome}: {erro}", True
+    except Exception as erro:  # qualquer outra falha: informa o tipo, não derruba o agente
+        return f"Erro interno na ferramenta {nome}: {type(erro).__name__}: {erro}", True
+
+    if len(conteudo) &gt; MAX_CHARS_RESULTADO:
+        conteudo = conteudo[:MAX_CHARS_RESULTADO] + "\n[resultado truncado pelo sistema]"
+    return conteudo, False
+
+
+# --- Ferramenta: executar_sql_seguro --------------------------------------------------------
+
+
+def _json(obj: Any) -&gt; str:
+    # default=str converte date, datetime e Decimal; separators tira espaços (menos tokens).
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _executar_sql_seguro(sql: str) -&gt; str:
+    """Roda o SQL com todas as proteções e devolve um JSON COMPACTO.
+
+    Linhas viram listas de valores (os nomes das colunas aparecem uma vez só):
+    resultados concisos gastam menos tokens e confundem menos o modelo.
+    """
+    r = bq.executar_sql_seguro(sql)
+    linhas: list[list[Any]] = []
+    usado = 0
+    for linha in r.linhas:
+        valores = [linha.get(coluna) for coluna in r.colunas]
+        tamanho = len(_json(valores)) + 1
+        if usado + tamanho &gt; ORCAMENTO_CHARS_LINHAS:
+            break
+        linhas.append(valores)
+        usado += tamanho
+    return _json(
+        {
+            "colunas": r.colunas,
+            "linhas": linhas,
+            "linhas_omitidas_por_tamanho": len(r.linhas) - len(linhas),
+            "mais_linhas_que_o_limite": r.truncado,
+            "bytes_processados": r.bytes_processados,
+        }
+    )
+
+
+registrar(
+    Ferramenta(
+        nome="executar_sql_seguro",
+        descricao=(
+            "Executa UMA consulta SELECT em SQL padrão do BigQuery sobre o dataset de e-commerce "
+            "descrito no prompt e devolve JSON com `colunas` e `linhas` (listas de valores). "
+            "Aceita somente SELECT; consultas que leiam bytes demais ou usem tabelas fora do "
+            "esquema são recusadas com uma mensagem que explica o motivo. "
+            "Use nomes de tabela completos entre crases. O resultado tem no máximo 1000 linhas: "
+            "agregue no SQL em vez de listar linhas cruas. "
+            "Se receber erro, leia a mensagem, corrija o SQL e chame de novo."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "sql": {
+                    "type": "string",
+                    "description": "Uma única instrução SELECT em SQL padrão do BigQuery.",
+                }
+            },
+            "required": ["sql"],
+            "additionalProperties": False,
+        },
+        funcao=_executar_sql_seguro,
+    )
+)
+</code></pre></figure>
+<p>Três pontos para estudar. <code>definicoes</code> devolve as ferramentas em ordem estável (a ordem muda o prefixo, e prefixo diferente é cache perdido). <code>executar</code> devolve <code>(conteúdo, is_error)</code> e nunca levanta. E o resultado da ferramenta tem a forma abaixo (valores ilustrativos; as colunas dependem do SQL que o modelo escrever):</p>
+<figure class="codigo"><pre><code class="language-json">{"colunas":["categoria","receita"],"linhas":[["Categoria A",123456.78],["Categoria B",98765.43]],"linhas_omitidas_por_tamanho":0,"mais_linhas_que_o_limite":false,"bytes_processados":18874368}
+</code></pre></figure>
+
+<h3>Exemplo 4: <code>agente_sql.py</code>, o loop à mão</h3>
+<figure class="codigo" data-arquivo="src/assistente/agente_sql.py"><pre><code class="language-python">"""Agente de text-to-SQL v1: o loop de tool use escrito À MÃO, sem framework.
+
+Uso:  uv run python -m assistente.agente_sql "Qual categoria teve a maior receita no último trimestre?"
+
+CUSTA DINHEIRO: cada iteração é uma chamada ao modelo (e a ferramenta consulta o BigQuery).
+O custo é limitado por `max_iteracoes` e por `orcamento_usd`.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+import anthropic
+
+from assistente import ferramentas
+from assistente.config import MAX_ITERACOES_AGENTE, MODELO_GRANDE, ORCAMENTO_USD_POR_PERGUNTA
+from assistente.llm import custo_usd, get_client
+from assistente.prompts import montar_system
+
+FERRAMENTA_SQL = "executar_sql_seguro"
+MAX_TOKENS_POR_CHAMADA = 4000  # o raciocínio do modelo também consome este teto
+
+
+@dataclass
+class RespostaDados:
+    resposta: str
+    sql: str | None  # último SQL que rodou com sucesso
+    linhas: list[dict]  # linhas desse SQL (as que o modelo viu)
+    passos: list[dict]  # trilha de auditoria: cada chamada ao LLM e cada ferramenta
+    custo_usd: float
+    tokens_entrada: int  # total de entrada: novos + cache
+    tokens_saida: int
+    latencia_s: float
+    erro: str | None  # None = terminou normalmente
+
+
+def _texto(resposta: Any) -&gt; str:
+    return "".join(b.text for b in resposta.content if b.type == "text").strip()
+
+
+def _linhas_do_resultado(conteudo: str) -&gt; list[dict]:
+    """Converte o JSON compacto da ferramenta (colunas + listas) em lista de dicionários."""
+    dados = json.loads(conteudo)
+    return [dict(zip(dados["colunas"], valores)) for valores in dados["linhas"]]
+
+
+def perguntar_dados(
+    pergunta: str,
+    *,
+    modelo: str = MODELO_GRANDE,
+    versao_prompt: str = "v1",
+    max_iteracoes: int = MAX_ITERACOES_AGENTE,
+    orcamento_usd: float = ORCAMENTO_USD_POR_PERGUNTA,
+    effort: str | None = None,
+) -&gt; RespostaDados:
+    """Responde uma pergunta de negócio consultando o BigQuery por meio do modelo.
+
+    Falhas de API (rede, chave, limite de taxa) propagam como exceções do SDK.
+    Falhas do próprio agente (limite de iterações, orçamento, recusa) voltam em `erro`.
+    """
+    cliente = get_client()
+    system = montar_system(versao_prompt)
+    tools = ferramentas.definicoes([FERRAMENTA_SQL])
+    extra: dict[str, Any] = {"output_config": {"effort": effort}} if effort else {}
+
+    # A data vai na mensagem do usuário, NÃO no system: o system fica idêntico entre chamadas.
+    mensagens: list[dict[str, Any]] = [
+        {"role": "user", "content": f"Data de hoje: {date.today().isoformat()}\n\nPergunta: {pergunta}"}
+    ]
+
+    passos: list[dict] = []
+    resposta, sql, linhas, erro = "", None, [], None
+    custo, tokens_in, tokens_out = 0.0, 0, 0
+    inicio = time.perf_counter()
+
+    for iteracao in range(1, max_iteracoes + 1):
+        # 1) Chama o modelo com TODO o histórico. A API não tem memória: você reenvia tudo.
+        t0 = time.perf_counter()
+        resp = cliente.messages.create(
+            model=modelo,
+            max_tokens=MAX_TOKENS_POR_CHAMADA,
+            system=system,
+            tools=tools,
+            messages=mensagens,
+            **extra,
+        )
+        uso = resp.usage
+        cache_leitura = uso.cache_read_input_tokens or 0
+        cache_escrita = uso.cache_creation_input_tokens or 0
+        custo += custo_usd(modelo, uso.input_tokens, uso.output_tokens, cache_leitura, cache_escrita)
+        tokens_in += uso.input_tokens + cache_leitura + cache_escrita
+        tokens_out += uso.output_tokens
+        passos.append(
+            {
+                "iteracao": iteracao,
+                "tipo": "chamada_llm",
+                "modelo": modelo,
+                "stop_reason": resp.stop_reason,
+                "tokens_entrada": uso.input_tokens + cache_leitura + cache_escrita,
+                "tokens_saida": uso.output_tokens,
+                "latencia_s": round(time.perf_counter() - t0, 3),
+            }
+        )
+
+        # 2) Olha o stop_reason ANTES de ler o conteúdo: é ele que diz o que fazer.
+        if resp.stop_reason == "refusal":
+            erro = "O modelo recusou a solicitação."
+            break
+        if resp.stop_reason == "end_turn":  # o modelo terminou: a resposta é o texto
+            resposta = _texto(resp)
+            if not resposta:
+                erro = "O modelo terminou sem texto de resposta."
+            break
+        if resp.stop_reason == "max_tokens":  # cortado no meio: resposta incompleta
+            resposta = _texto(resp)
+            erro = f"Resposta cortada em {MAX_TOKENS_POR_CHAMADA} tokens (max_tokens)."
+            break
+        if resp.stop_reason != "tool_use":
+            erro = f"stop_reason inesperado: {resp.stop_reason}"
+            break
+
+        # 3) stop_reason == "tool_use": o modelo pediu ferramentas.
+        #    Devolva o turno do assistente INTEIRO (inclui blocos de raciocínio) no histórico.
+        mensagens.append({"role": "assistant", "content": resp.content})
+
+        # 4) Execute CADA bloco tool_use. Pode haver mais de um no mesmo turno.
+        resultados: list[dict[str, Any]] = []
+        for bloco in resp.content:
+            if bloco.type != "tool_use":
+                continue
+            conteudo, is_error = ferramentas.executar(bloco.name, bloco.input)
+            resultados.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": bloco.id,  # amarra o resultado ao pedido certo
+                    "content": conteudo,
+                    "is_error": is_error,  # True: o modelo lê a mensagem e tenta corrigir
+                }
+            )
+            if bloco.name == FERRAMENTA_SQL and not is_error:
+                sql = bloco.input.get("sql")
+                linhas = _linhas_do_resultado(conteudo)
+            passos.append(
+                {
+                    "iteracao": iteracao,
+                    "tipo": "ferramenta",
+                    "ferramenta": bloco.name,
+                    "entrada": bloco.input,
+                    "is_error": is_error,
+                    "resultado": conteudo[:300],  # prévia para auditoria
+                }
+            )
+
+        # 5) UMA única mensagem de usuário, com TODOS os tool_result do turno.
+        mensagens.append({"role": "user", "content": resultados})
+
+        # 6) Freios: orçamento. (O limite de iterações é o próprio `for`.)
+        if custo &gt;= orcamento_usd:
+            erro = f"Orçamento de US$ {orcamento_usd:.2f} por pergunta atingido (gasto: US$ {custo:.4f})."
+            break
+    else:
+        # O `else` do `for` roda quando o laço NÃO terminou por `break`: acabaram as iterações.
+        erro = f"Limite de {max_iteracoes} iterações atingido sem resposta final."
+
+    return RespostaDados(
+        resposta=resposta,
+        sql=sql,
+        linhas=linhas,
+        passos=passos,
+        custo_usd=custo,
+        tokens_entrada=tokens_in,
+        tokens_saida=tokens_out,
+        latencia_s=time.perf_counter() - inicio,
+        erro=erro,
+    )
+
+
+def _imprimir(r: RespostaDados, verboso: bool) -&gt; None:
+    if verboso:
+        print("--- passos ---")
+        for p in r.passos:
+            if p["tipo"] == "chamada_llm":
+                print(f"[{p['iteracao']}] LLM: {p['stop_reason']} "
+                      f"({p['tokens_entrada']} in / {p['tokens_saida']} out, {p['latencia_s']} s)")
+            else:
+                estado = "ERRO" if p["is_error"] else "ok"
+                print(f"[{p['iteracao']}] ferramenta {p['ferramenta']} -&gt; {estado}")
+                print(f"    entrada:   {json.dumps(p['entrada'], ensure_ascii=False)}")
+                print(f"    resultado: {p['resultado']}")
+        print()
+    print("RESPOSTA:", r.resposta or "(sem resposta)")
+    if r.sql:
+        print("\nSQL:\n" + r.sql)
+        print(f"\n{len(r.linhas)} linha(s); primeiras:")
+        for linha in r.linhas[:5]:
+            print("  ", linha)
+    print(f"\nTokens: {r.tokens_entrada} entrada / {r.tokens_saida} saída | "
+          f"custo US$ {r.custo_usd:.4f} | {r.latencia_s:.1f} s | {len(r.passos)} passos")
+    if r.erro:
+        print("ATENÇÃO:", r.erro, file=sys.stderr)
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    ap = argparse.ArgumentParser(description="Pergunte algo sobre os dados do thelook_ecommerce.")
+    ap.add_argument("pergunta")
+    ap.add_argument("--modelo", default=MODELO_GRANDE)
+    ap.add_argument("--prompt", default="v1", help="versão do prompt (v1, v2...)")
+    ap.add_argument("--max-iteracoes", type=int, default=MAX_ITERACOES_AGENTE)
+    ap.add_argument("--orcamento", type=float, default=ORCAMENTO_USD_POR_PERGUNTA)
+    ap.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"])
+    ap.add_argument("--verboso", action="store_true", help="mostra cada passo do loop")
+    args = ap.parse_args(argv)
+    try:
+        r = perguntar_dados(
+            args.pergunta, modelo=args.modelo, versao_prompt=args.prompt,
+            max_iteracoes=args.max_iteracoes, orcamento_usd=args.orcamento, effort=args.effort,
+        )
+    except anthropic.AuthenticationError:
+        print("Chave de API ausente ou inválida. Confira ANTHROPIC_API_KEY no .env.", file=sys.stderr)
+        return 2
+    except anthropic.APIError as erro:
+        print(f"Erro da API: {type(erro).__name__}: {erro}", file=sys.stderr)
+        return 2
+    except FileNotFoundError as erro:
+        print(erro, file=sys.stderr)
+        return 2
+    _imprimir(r, args.verboso)
+    return 1 if r.erro else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+</code></pre></figure>
+<p>Leia os comentários numerados 1 a 6 como o roteiro: <strong>(1)</strong> a API não tem memória, então cada chamada leva o histórico completo; <strong>(2)</strong> o <code>stop_reason</code> é checado antes de qualquer leitura de conteúdo; <strong>(3)</strong> o turno do assistente volta inteiro; <strong>(4)</strong> cada bloco <code>tool_use</code> gera um <code>tool_result</code> amarrado pelo id; <strong>(5)</strong> uma única mensagem de usuário carrega todos os resultados; <strong>(6)</strong> o orçamento freia, e o <code>else</code> do <code>for</code> (que só roda quando o laço <em>não</em> termina por <code>break</code>) cobre o limite de iterações. Falhas de API (rede, chave, limite de taxa) propagam como exceções do SDK, que a API do Dia 2 já traduz em 500/502/503; falhas do agente voltam em <code>erro</code>. Note também <code>passos</code>: a trilha de auditoria de cada chamada ao modelo e de cada ferramenta, que o Dia 4 e o Dia 11 aproveitam.</p>
+<p>Com <code>--verboso</code>, a saída tem esta forma (valores ilustrativos; cada execução é diferente, porque o modelo não é determinístico):</p>
+<figure class="codigo"><pre><code class="language-text">--- passos ---
+[1] LLM: tool_use (1980 in / 210 out, 3.4 s)
+[1] ferramenta executar_sql_seguro -&gt; ok
+    entrada:   {"sql": "SELECT p.category AS categoria, SUM(oi.sale_price) AS receita FROM ..."}
+    resultado: {"colunas":["categoria","receita"],"linhas":[["...",0.0],["...",0.0]], ...
+[2] LLM: end_turn (2650 in / 180 out, 2.9 s)
+
+RESPOSTA: (resultado primeiro, depois a interpretação de "último trimestre" e de "receita")
+
+SQL:
+SELECT ...
+
+N linha(s); primeiras:
+   {'categoria': '...', 'receita': 0.0}
+
+Tokens: 4630 entrada / 390 saída | custo US$ 0.0263 | 6.3 s | 3 passos
+</code></pre></figure>
+
+<h3>Exemplo 5: a API e os contratos</h3>
+<p>No <code>schemas.py</code> do Dia 2, acrescente os modelos de saída do agente (<code>MetaAgente</code> estende <code>MetaLLM</code> com a contagem de chamadas e de consultas):</p>
+<figure class="codigo"><pre><code class="language-python">class MetaAgente(MetaLLM):
+    """Metadados do agente: soma de TODAS as chamadas ao LLM da pergunta."""
+
+    chamadas_llm: int
+    consultas_sql: int
+
+
+class PerguntarOut(BaseModel):
+    """Resposta do POST /perguntar."""
+
+    resposta: str
+    sql: str | None
+    linhas: list[dict[str, Any]]
+    meta: MetaAgente
+</code></pre></figure>
+<p>No <code>api.py</code>: acrescente <code>MetaAgente</code> e <code>PerguntarOut</code> à lista de importações de <code>assistente.schemas</code>, e estas peças. A rota é <code>def</code> (o agente chama LLM e BigQuery, ambos bloqueantes), usa a <strong>mesma injeção de dependência</strong> do Dia 2 e traduz o fracasso do agente (<code>r.erro</code>) em 502 com o motivo:</p>
+<figure class="codigo"><pre><code class="language-python">from assistente.agente_sql import RespostaDados, perguntar_dados
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-python"># Tipo da função que responde perguntas sobre os dados (o agente do Dia 3).
+Agente = Callable[[str], RespostaDados]
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-python">def get_agente() -&gt; Agente:
+    """Dependência do /perguntar. Os testes a substituem por um fake (sem LLM e sem BigQuery)."""
+    return perguntar_dados
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-python">@app.post("/perguntar", response_model=PerguntarOut)
+def perguntar(
+    corpo: PerguntaIn,
+    agente: Annotated[Agente, Depends(get_agente)],
+) -&gt; PerguntarOut:
+    """Responde uma pergunta de negócio consultando o BigQuery."""
+    r = agente(corpo.pergunta)
+    if r.erro:
+        # O agente não conseguiu concluir (limite de iterações, orçamento, recusa...).
+        log.warning("Agente terminou com erro: %s", r.erro)
+        raise HTTPException(status_code=502, detail=r.erro)
+    return PerguntarOut(
+        resposta=r.resposta,
+        sql=r.sql,
+        linhas=r.linhas,
+        meta=MetaAgente(
+            modelo=next((p["modelo"] for p in r.passos if p["tipo"] == "chamada_llm"), ""),
+            tokens_entrada=r.tokens_entrada,
+            tokens_saida=r.tokens_saida,
+            custo_usd=r.custo_usd,
+            latencia_s=r.latencia_s,
+            chamadas_llm=sum(1 for p in r.passos if p["tipo"] == "chamada_llm"),
+            consultas_sql=sum(1 for p in r.passos if p["tipo"] == "ferramenta"),
+        ),
+    )
+</code></pre></figure>
+<aside class="callout custo"><strong class="callout-titulo">Custo e exposição</strong>
+<p>Cada chamada a <code>POST /perguntar</code> gasta dinheiro. Rode local, no seu computador. Antes de expor este endpoint a qualquer outra pessoa, ele precisa de autenticação e limite de taxa (Dia 12).</p></aside>
+
+<h3>Exemplo 6: testar a camada segura e o loop sem rede</h3>
+<p>A regra do Dia 2 continua: o código que gasta dinheiro é testado com fakes. Aqui o fake do BigQuery usa objetos <em>reais</em> da biblioteca (<code>Row</code>, <code>TableReference</code>, <code>SchemaField</code>), de modo que o código é testado contra o mesmo formato que o BigQuery devolve.</p>
+<figure class="codigo" data-arquivo="tests/conftest.py"><pre><code class="language-python">"""Fakes compartilhados pelos testes do Dia 3: BigQuery falso e esquema falso.
+
+Nenhum teste aqui usa rede, credenciais ou dinheiro.
+"""
+import pytest
+from google.cloud import bigquery
+from google.cloud.bigquery.table import Row
+
+from assistente import bq, prompts
+
+DATASET = "bigquery-public-data.thelook_ecommerce"
+
+
+def tabela(nome: str, dataset: str = DATASET) -&gt; bigquery.TableReference:
+    """Referência de tabela REAL do SDK, como o BigQuery devolveria em `referenced_tables`."""
+    return bigquery.TableReference.from_string(f"{dataset}.{nome}")
+
+
+class IteradorFalso:
+    """Imita o RowIterator: itera linhas e expõe `.schema`."""
+
+    def __init__(self, linhas, colunas):
+        self._linhas = linhas
+        self.schema = [bigquery.SchemaField(c, "STRING") for c in colunas]
+
+    def __iter__(self):
+        return iter(self._linhas)
+
+
+class JobFalso:
+    """Imita o QueryJob: os mesmos atributos que o bq.py lê."""
+
+    def __init__(self, statement_type="SELECT", tabelas=("orders",), bytes_processados=1_000_000,
+                 colunas=("categoria", "receita"), linhas=(), erro=None):
+        self.statement_type = statement_type
+        self.referenced_tables = [tabela(t) if isinstance(t, str) else t for t in tabelas]
+        self.total_bytes_processed = bytes_processados
+        self.colunas = list(colunas)
+        self.linhas = list(linhas)
+        self.erro = erro
+        self.max_results_pedido = None
+
+    def result(self, max_results=None, timeout=None):
+        if self.erro:
+            raise self.erro
+        self.max_results_pedido = max_results
+        selecionadas = self.linhas[:max_results] if max_results else self.linhas
+        mapa = {c: i for i, c in enumerate(self.colunas)}
+        return IteradorFalso([Row(tuple(v), mapa) for v in selecionadas], self.colunas)
+
+
+class ClienteBQFalso:
+    """Imita bigquery.Client.query: separa dry-run de execução e guarda tudo que recebeu."""
+
+    def __init__(self, job_dry_run=None, job_execucao=None, erro_dry_run=None):
+        self.job_dry_run = job_dry_run or JobFalso()
+        self.job_execucao = job_execucao or self.job_dry_run
+        self.erro_dry_run = erro_dry_run
+        self.chamadas = []  # lista de (sql, job_config)
+
+    def query(self, sql, job_config=None):
+        self.chamadas.append((sql, job_config))
+        if job_config is not None and job_config.dry_run:
+            if self.erro_dry_run:
+                raise self.erro_dry_run
+            return self.job_dry_run
+        return self.job_execucao
+
+
+@pytest.fixture
+def instalar_bq(monkeypatch):
+    """Instala um ClienteBQFalso no lugar do cliente real e o devolve para inspeção."""
+
+    def _instalar(**kwargs):
+        cliente = ClienteBQFalso(**kwargs)
+        monkeypatch.setattr(bq, "get_bq_client", lambda: cliente)
+        return cliente
+
+    return _instalar
+
+
+@pytest.fixture
+def schema_falso(tmp_path, monkeypatch):
+    """Aponta o prompt para um esquema mínimo, sem depender de docs/schema_thelook.md."""
+    caminho = tmp_path / "schema_thelook.md"
+    caminho.write_text("## orders\n- order_id (INT64)\n- status (STRING)\n", encoding="utf-8")
+    monkeypatch.setattr(prompts, "CAMINHO_SCHEMA", caminho)
+    return caminho
+</code></pre></figure>
+<figure class="codigo" data-arquivo="tests/test_bq.py"><pre><code class="language-python">"""Testes de validar_sql e executar_sql_seguro com um cliente BigQuery FALSO."""
+import pytest
+from google.api_core.exceptions import BadRequest
+from google.auth.exceptions import DefaultCredentialsError
+from google.cloud import bigquery
+
+from assistente import bq
+from assistente.config import BQ_LIMITE_LINHAS, BQ_MAX_BYTES
+from conftest import JobFalso, tabela
+
+SQL = "SELECT category, SUM(sale_price) AS receita FROM `bigquery-public-data.thelook_ecommerce.order_items` GROUP BY 1"
+
+
+def test_select_valido_passa(instalar_bq):
+    instalar_bq(job_dry_run=JobFalso(tabelas=["order_items", "products"], bytes_processados=5_000_000))
+    v = bq.validar_sql(SQL)
+    assert v.ok and v.motivo is None
+    assert v.bytes_estimados == 5_000_000
+    assert v.tabelas == [
+        "bigquery-public-data.thelook_ecommerce.order_items",
+        "bigquery-public-data.thelook_ecommerce.products",
+    ]
+
+
+def test_validar_usa_dry_run_sem_cache(instalar_bq):
+    cliente = instalar_bq()
+    bq.validar_sql(SQL)
+    _, config = cliente.chamadas[0]
+    assert config.dry_run is True
+    assert config.use_query_cache is False
+
+
+@pytest.mark.parametrize("tipo", ["DELETE", "DROP_TABLE", "INSERT", "CREATE_TABLE_AS_SELECT", "SCRIPT"])
+def test_nao_select_e_rejeitado(instalar_bq, tipo):
+    instalar_bq(job_dry_run=JobFalso(statement_type=tipo))
+    v = bq.validar_sql("DELETE FROM `bigquery-public-data.thelook_ecommerce.orders` WHERE true")
+    assert not v.ok
+    assert "SELECT" in v.motivo and tipo in v.motivo
+
+
+def test_tabela_proibida_e_rejeitada(instalar_bq):
+    instalar_bq(job_dry_run=JobFalso(tabelas=["orders", "events"]))
+    v = bq.validar_sql("SELECT * FROM events")
+    assert not v.ok
+    assert "events" in v.motivo
+
+
+def test_tabela_de_outro_dataset_e_rejeitada(instalar_bq):
+    outra = tabela("usuarios", dataset="meu-projeto.privado")
+    instalar_bq(job_dry_run=JobFalso(tabelas=[outra]))
+    assert not bq.validar_sql("SELECT * FROM `meu-projeto.privado.usuarios`").ok
+
+
+def test_consulta_cara_demais_e_rejeitada(instalar_bq):
+    instalar_bq(job_dry_run=JobFalso(bytes_processados=BQ_MAX_BYTES + 1))
+    v = bq.validar_sql(SQL)
+    assert not v.ok
+    assert "limite" in v.motivo
+
+
+def test_bigquery_rejeita_sintaxe_e_a_mensagem_chega_ao_modelo(instalar_bq):
+    instalar_bq(erro_dry_run=BadRequest("Unrecognized name: categoria at [1:8]"))
+    v = bq.validar_sql("SELECT categoria FROM x")
+    assert not v.ok
+    assert "Unrecognized name: categoria" in v.motivo
+
+
+def test_information_schema_e_bloqueado_sem_chamar_o_bigquery(instalar_bq):
+    cliente = instalar_bq()
+    v = bq.validar_sql("SELECT * FROM `region-us`.INFORMATION_SCHEMA.JOBS")
+    assert not v.ok
+    assert cliente.chamadas == []  # nem o dry-run foi necessário
+
+
+def test_sql_vazio_e_rejeitado(instalar_bq):
+    assert not bq.validar_sql("   ").ok
+
+
+def test_executar_rejeita_sem_executar(instalar_bq):
+    cliente = instalar_bq(job_dry_run=JobFalso(statement_type="DELETE"))
+    with pytest.raises(bq.SQLInvalido):
+        bq.executar_sql_seguro("DELETE FROM x WHERE true")
+    assert len(cliente.chamadas) == 1  # só o dry-run; a execução nunca aconteceu
+
+
+def test_executar_aplica_limites_e_marca_truncado(instalar_bq):
+    job = JobFalso(linhas=[("A", 10), ("B", 20), ("C", 30), ("D", 40), ("E", 50)])
+    cliente = instalar_bq(job_dry_run=job)
+    r = bq.executar_sql_seguro(SQL, limite_linhas=3)
+    assert r.colunas == ["categoria", "receita"]
+    assert r.linhas == [{"categoria": "A", "receita": 10}, {"categoria": "B", "receita": 20},
+                        {"categoria": "C", "receita": 30}]
+    assert r.truncado is True
+    assert job.max_results_pedido == 4  # limite + 1, para detectar o corte
+    _, config = cliente.chamadas[1]  # a segunda chamada é a execução real
+    assert config.dry_run is not True
+    assert config.maximum_bytes_billed == BQ_MAX_BYTES
+
+
+def test_executar_sem_corte_nao_marca_truncado(instalar_bq):
+    instalar_bq(job_dry_run=JobFalso(linhas=[("A", 1), ("B", 2)]))
+    r = bq.executar_sql_seguro(SQL, limite_linhas=10)
+    assert r.truncado is False and len(r.linhas) == 2
+    assert r.sql_executado == SQL
+
+
+def test_limite_pedido_nunca_passa_do_maximo_global(instalar_bq):
+    job = JobFalso(linhas=[("A", 1)])
+    instalar_bq(job_dry_run=job)
+    bq.executar_sql_seguro(SQL, limite_linhas=10_000_000)
+    assert job.max_results_pedido == BQ_LIMITE_LINHAS + 1
+
+
+def test_falha_na_execucao_vira_sql_invalido(instalar_bq):
+    erro = BadRequest("Query exceeded limit for bytes billed: 1000000000")
+    instalar_bq(job_dry_run=JobFalso(), job_execucao=JobFalso(erro=erro))
+    with pytest.raises(bq.SQLInvalido, match="bytes billed"):
+        bq.executar_sql_seguro(SQL)
+
+
+def test_sem_credenciais_a_mensagem_diz_o_que_fazer(monkeypatch):
+    def sem_credenciais(*args, **kwargs):
+        raise DefaultCredentialsError("sem ADC")
+
+    monkeypatch.setattr(bigquery, "Client", sem_credenciais)
+    bq.get_bq_client.cache_clear()  # o cliente é cacheado: limpe para o teste ver a falha
+    try:
+        with pytest.raises(RuntimeError, match="gcloud auth application-default login"):
+            bq.get_bq_client()
+    finally:
+        bq.get_bq_client.cache_clear()
+</code></pre></figure>
+<p>Veja o que os testes <em>provam</em>: cinco tipos de instrução não-SELECT são recusados; tabela de outro dataset e consulta cara também; com <code>INFORMATION_SCHEMA</code> nem o dry-run é chamado (<code>cliente.chamadas == []</code>); uma consulta rejeitada nunca chega à execução; o limite pedido nunca passa do máximo global; a execução usa <code>maximum_bytes_billed</code>. É a documentação executável da sua política de segurança.</p>
+<p>O agente é testado do mesmo jeito, só que com um cliente Anthropic falso e <strong>respostas roteirizadas feitas com os tipos reais do SDK</strong> (<code>Message</code>, <code>ToolUseBlock</code>): o loop é exercitado contra o formato verdadeiro da API.</p>
+<figure class="codigo" data-arquivo="tests/test_agente_sql.py"><pre><code class="language-python">"""Testes do loop de tool use com um cliente Anthropic FALSO (respostas roteirizadas).
+
+As respostas são objetos REAIS do SDK (Message, ToolUseBlock...): o loop é testado contra
+o mesmo formato que a API devolve, só que sem rede e sem custo.
+"""
+import json
+
+import pytest
+from anthropic.types import Message, TextBlock, ToolUseBlock, Usage
+
+from assistente import agente_sql, bq
+from assistente.bq import ResultadoSQL, SQLInvalido
+from assistente.config import MODELO_GRANDE
+
+
+def resposta(blocos, stop_reason, entrada=1000, saida=200):
+    return Message(
+        id='msg_teste', type="message", role="assistant", model=MODELO_GRANDE,
+        content=blocos, stop_reason=stop_reason, usage=Usage(input_tokens=entrada, output_tokens=saida),
+    )
+
+
+def pede_ferramenta(id_, sql, nome="executar_sql_seguro"):
+    bloco = ToolUseBlock(type="tool_use", id=id_, name=nome, input={"sql": sql})
+    return resposta([TextBlock(type="text", text="Vou consultar."), bloco], "tool_use")
+
+
+def fala(texto):
+    return resposta([TextBlock(type="text", text=texto)], "end_turn")
+
+
+class ClienteFalso:
+    """Devolve as respostas em ordem e guarda um retrato do histórico de cada chamada."""
+
+    def __init__(self, respostas):
+        self._respostas = list(respostas)
+        self.historicos = []
+        self.pedidos = []
+
+    @property
+    def messages(self):
+        return self
+
+    def create(self, **kwargs):
+        self.pedidos.append(kwargs)
+        self.historicos.append(list(kwargs["messages"]))  # cópia: a lista original continua crescendo
+        return self._respostas.pop(0)
+
+
+@pytest.fixture
+def agente(monkeypatch, schema_falso):
+    """Devolve uma função que instala o cliente falso e o BigQuery falso e roda o agente."""
+
+    def _rodar(respostas, resultados_sql=None, **kwargs):
+        cliente = ClienteFalso(respostas)
+        monkeypatch.setattr(agente_sql, "get_client", lambda: cliente)
+        fila = list(resultados_sql or [])
+
+        def sql_falso(sql, limite_linhas=1000):
+            item = fila.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        monkeypatch.setattr(bq, "executar_sql_seguro", sql_falso)
+        return agente_sql.perguntar_dados("Qual categoria vendeu mais?", **kwargs), cliente
+
+    return _rodar
+
+
+RESULTADO = ResultadoSQL(colunas=["categoria", "receita"], linhas=[{"categoria": "Outerwear", "receita": 99.5}],
+                         bytes_processados=1000, sql_executado="SELECT 1", truncado=False)
+
+
+def test_fluxo_feliz_pergunta_sql_resposta(agente):
+    r, cliente = agente(
+        [pede_ferramenta("toolu_1", "SELECT 1"), fala("Outerwear lidera, com 99,50.")],
+        [RESULTADO],
+    )
+    assert r.erro is None
+    assert r.resposta == "Outerwear lidera, com 99,50."
+    assert r.sql == "SELECT 1"
+    assert r.linhas == [{"categoria": "Outerwear", "receita": 99.5}]
+    assert len(cliente.pedidos) == 2
+
+    # O histórico da 2ª chamada: usuário -&gt; assistente (com tool_use) -&gt; usuário (com tool_result)
+    historico = cliente.historicos[1]
+    assert [m["role"] for m in historico] == ["user", "assistant", "user"]
+    [resultado] = historico[2]["content"]
+    assert resultado["type"] == "tool_result"
+    assert resultado["tool_use_id"] == "toolu_1"  # amarrado ao pedido certo
+    assert resultado["is_error"] is False
+    assert json.loads(resultado["content"])["linhas"] == [["Outerwear", 99.5]]
+
+
+def test_contabiliza_custo_e_tokens_de_todas_as_chamadas(agente):
+    r, _ = agente([pede_ferramenta("t1", "SELECT 1"), fala("ok")], [RESULTADO])
+    assert r.tokens_entrada == 2000 and r.tokens_saida == 400
+    esperado = 2 * (1000 * 4.00 + 200 * 20.00) / 1_000_000  # Opus 5.5, duas chamadas
+    assert r.custo_usd == pytest.approx(esperado)
+
+
+def test_erro_de_sql_volta_como_is_error_e_o_modelo_se_corrige(agente):
+    r, cliente = agente(
+        [pede_ferramenta("t1", "SELECT categoria FROM x"), pede_ferramenta("t2", "SELECT category FROM x"),
+         fala("Corrigido.")],
+        [SQLInvalido("Unrecognized name: categoria"), RESULTADO],
+    )
+    assert r.erro is None and r.sql == "SELECT category FROM x"
+    primeiro_resultado = cliente.historicos[1][2]["content"][0]
+    assert primeiro_resultado["is_error"] is True
+    assert "Unrecognized name" in primeiro_resultado["content"]
+    assert [p["is_error"] for p in r.passos if p["tipo"] == "ferramenta"] == [True, False]
+
+
+def test_limite_de_iteracoes_para_o_laco(agente):
+    pedidos = [pede_ferramenta(f"t{i}", "SELECT 1") for i in range(5)]
+    r, cliente = agente(pedidos, [RESULTADO] * 5, max_iteracoes=3)
+    assert len(cliente.pedidos) == 3
+    assert r.erro and "3 iterações" in r.erro
+
+
+def test_orcamento_para_o_laco(agente):
+    caro = [pede_ferramenta(f"t{i}", "SELECT 1") for i in range(5)]
+    for r_ in caro:
+        r_.usage = Usage(input_tokens=50_000, output_tokens=5_000)  # ~US$ 0,30 por chamada (Opus)
+    r, cliente = agente(caro, [RESULTADO] * 5, orcamento_usd=0.50)
+    assert len(cliente.pedidos) == 2  # a 2ª chamada estoura os US$ 0,50
+    assert r.erro and "Orçamento" in r.erro
+
+
+def test_ferramenta_inexistente_vira_is_error(agente):
+    inventada = resposta([ToolUseBlock(type="tool_use", id='t1', name="apagar_tudo", input={})], "tool_use")
+    r, cliente = agente([inventada, fala("Não consegui.")])
+    resultado = cliente.historicos[1][2]["content"][0]
+    assert resultado["is_error"] is True and "desconhecida" in resultado["content"]
+    assert r.erro is None
+
+
+def test_varios_tool_use_no_mesmo_turno_voltam_numa_unica_mensagem(agente):
+    dois = resposta(
+        [ToolUseBlock(type="tool_use", id='a', name="executar_sql_seguro", input={"sql": "SELECT 1"}),
+         ToolUseBlock(type="tool_use", id='b', name="executar_sql_seguro", input={"sql": "SELECT 2"})],
+        "tool_use",
+    )
+    r, cliente = agente([dois, fala("ok")], [RESULTADO, RESULTADO])
+    ultima = cliente.historicos[1][-1]
+    assert ultima["role"] == "user"
+    assert [b["tool_use_id"] for b in ultima["content"]] == ["a", "b"]
+
+
+def test_recusa_do_modelo_vira_erro(agente):
+    r, _ = agente([resposta([], "refusal")])
+    assert r.erro and "recusou" in r.erro and r.resposta == ""
+
+
+def test_corte_por_max_tokens_e_sinalizado(agente):
+    r, _ = agente([resposta([TextBlock(type="text", text="A receita foi")], "max_tokens")])
+    assert r.erro and "max_tokens" in r.erro and r.resposta == "A receita foi"
+
+
+def test_chamada_envia_so_parametros_previstos_e_data_fica_fora_do_system(agente):
+    from datetime import date
+
+    _, cliente = agente([fala("ok")])
+    pedido = cliente.pedidos[0]
+    # Lista fechada: nenhum parâmetro de amostragem ou de escolha forçada de ferramenta escapa.
+    assert set(pedido) &lt;= {"model", "max_tokens", "system", "tools", "messages"}
+    assert pedido["tools"][0]["name"] == "executar_sql_seguro"
+    assert date.today().isoformat() not in pedido["system"]
+    assert date.today().isoformat() in pedido["messages"][0]["content"]
+</code></pre></figure>
+</section>
+
+<!-- ============ PRÁTICA ============ -->
+<section class="secao" id="pratica">
+<h2>Prática guiada</h2>
+<p>Na raiz do projeto, no PowerShell. A ordem é deliberada: primeiro a camada segura e os testes (grátis), depois o que gasta.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t1" data-progress> <strong>Passo 1: credenciais do Google.</strong> Confira no <a href="setup.html">setup.html</a> que o projeto tem alerta de orçamento. Resultado esperado: o primeiro comando abre o navegador e conclui o login; no <code>.env</code> a linha <code>GCP_PROJECT</code> tem o id do <em>seu</em> projeto.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">gcloud auth application-default login
+gcloud config set project SEU_PROJETO
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t2" data-progress> <strong>Passo 2: instale o cliente do BigQuery.</strong> Resultado esperado: o <code>uv</code> conclui sem erro e o <code>pyproject.toml</code> passa a listar <code>google-cloud-bigquery</code>.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv add google-cloud-bigquery
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t3" data-progress> <strong>Passo 3: testes primeiro.</strong> Crie <code>src/assistente/prompts.py</code> (Exemplo 1; o <code>conftest.py</code> o importa), depois <code>tests/conftest.py</code> e <code>tests/test_bq.py</code> (Exemplo 6) e rode: deve falhar com <code>ImportError</code>, porque o <code>bq.py</code> ainda não existe. Agora crie <code>src/assistente/bq.py</code> (Exemplo 2). Resultado esperado: <code>19 passed</code>, sem rede.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run pytest tests/test_bq.py -q
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t4" data-progress> <strong>Passo 4: mutação.</strong> Em <code>validar_sql</code>, comente o bloco que confere <code>job.statement_type</code> e rode os testes. Resultado esperado: os cinco casos de <code>test_nao_select_e_rejeitado</code> falham. Restaure o código.</label></li>
+</ul>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t5" data-progress> <strong>Passo 5: veja a camada segura recusar de verdade.</strong> Crie <code>scripts/dia03_explorar.py</code> (abaixo) e rode. A parte 1 custa frações de centavo e mostra os valores de <code>status</code> e o período dos dados (anote). A parte 2 é só dry-run (grátis). Resultado esperado: DELETE, <code>events</code>, "vários comandos" e <code>INFORMATION_SCHEMA</code> recusados com o motivo; o <code>SELECT *</code> provavelmente passa, porque <code>order_items</code> é pequena (confira os bytes estimados).</label></li>
+</ul>
+<figure class="codigo" data-arquivo="scripts/dia03_explorar.py"><pre><code class="language-python">"""Dia 3: explora os dados pela camada SEGURA e mostra o que ela bloqueia.
+
+Parte 1 (custa frações de centavo de BigQuery): valores de `status` e período dos dados.
+Parte 2 (não custa nada, só dry-run): tentativas que DEVEM ser recusadas.
+
+Para ver a recusa por tamanho, baixe o limite só nesta execução (PowerShell):
+  $env:BQ_MAX_BYTES = 1000; uv run python scripts/dia03_explorar.py
+"""
+from assistente.bq import SQLInvalido, executar_sql_seguro, validar_sql
+from assistente.config import BQ_DATASET, BQ_MAX_BYTES
+
+T = f"`{BQ_DATASET}"  # abre a crase; cada consulta fecha depois do nome da tabela
+
+CONSULTAS_UTEIS = {
+    "status dos itens vendidos": (
+        f"SELECT status, COUNT(*) AS itens FROM {T}.order_items` GROUP BY status ORDER BY itens DESC"
+    ),
+    "período coberto pelos pedidos": (
+        f"SELECT MIN(created_at) AS primeiro, MAX(created_at) AS ultimo FROM {T}.orders`"
+    ),
+}
+
+TENTATIVAS = {
+    "DELETE": f"DELETE FROM {T}.orders` WHERE TRUE",
+    "tabela proibida (events)": f"SELECT id FROM {T}.events` LIMIT 1",
+    "vários comandos": f"SELECT 1; DROP TABLE {T}.orders`",
+    "metadados (INFORMATION_SCHEMA)": f"SELECT * FROM {BQ_DATASET.rsplit('.', 1)[0]}.thelook_ecommerce.INFORMATION_SCHEMA.TABLES",
+    "colunas demais (SELECT *)": f"SELECT * FROM {T}.order_items`",
+}
+
+
+def main() -&gt; None:
+    print(f"Limite de bytes por consulta: {BQ_MAX_BYTES:,}\n")
+
+    print("=== Parte 1: consultas úteis (executadas) ===")
+    for nome, sql in CONSULTAS_UTEIS.items():
+        print(f"\n{nome}")
+        try:
+            r = executar_sql_seguro(sql)
+        except SQLInvalido as erro:
+            print(f"  RECUSADA: {erro}")
+            continue
+        print(f"  colunas: {r.colunas} | bytes lidos: {r.bytes_processados:,}")
+        for linha in r.linhas[:10]:
+            print("  ", linha)
+
+    print("\n=== Parte 2: tentativas (apenas dry-run) ===")
+    for nome, sql in TENTATIVAS.items():
+        v = validar_sql(sql)
+        veredito = "PERMITIDA" if v.ok else "RECUSADA"
+        print(f"\n{nome}: {veredito} (bytes estimados: {v.bytes_estimados:,})")
+        if v.motivo:
+            print(f"  motivo: {v.motivo}")
+
+
+if __name__ == "__main__":
+    main()
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-powershell">uv run python scripts/dia03_explorar.py
+</code></pre></figure>
+<p>Para ver a recusa por tamanho sem gastar nada, baixe o limite só nesta execução: <code>$env:BQ_MAX_BYTES = 1000</code> e rode de novo (depois feche o terminal ou apague a variável com <code>Remove-Item Env:BQ_MAX_BYTES</code>).</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t6" data-progress> <strong>Passo 6: gere o esquema.</strong> Crie <code>scripts/gerar_schema.py</code> (Exemplo 1) e rode. Resultado esperado: a mensagem <code>Escrito ... docs/schema_thelook.md</code> e um arquivo com as seis tabelas permitidas e <strong>sem</strong> <code>events</code>. Abra o arquivo, confirme que as colunas que o SQL do modelo vai precisar existem (<code>sale_price</code>, <code>created_at</code>, <code>status</code>, <code>category</code>...) e preencha as "Notas de negócio" com o que o passo 5 mostrou.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python scripts/gerar_schema.py
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t7" data-progress> <strong>Passo 7: confira o prompt montado.</strong> Agora que o esquema existe, <code>montar_system</code> funciona. Resultado esperado: o comando mostra o início do system prompt e <code>chaves sobrando: False</code> (nenhum marcador <code>{{</code> ficou sem preencher).</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -c "from assistente.prompts import montar_system; s = montar_system(); print(s[:700]); print('chaves sobrando:', '{{' in s)"
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t8" data-progress> <strong>Passo 8: o registro de ferramentas.</strong> Crie <code>src/assistente/ferramentas.py</code>. Resultado esperado: <code>strict: True</code> na definição; e uma ferramenta inexistente volta como <code>is_error</code> verdadeiro, sem exceção.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -c "from assistente import ferramentas; print(ferramentas.definicoes()); print(ferramentas.executar('nao_existe', {}))"
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t9" data-progress> <strong>Passo 9: o loop, com testes.</strong> Crie <code>tests/test_agente_sql.py</code> e depois <code>src/assistente/agente_sql.py</code>. Resultado esperado: <code>10 passed</code>. Leia os nomes dos testes: eles descrevem o comportamento (autocorreção, limite de iterações, orçamento, várias ferramentas no mesmo turno).</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run pytest tests/test_agente_sql.py -q
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t10" data-progress> <strong>Passo 10: a primeira pergunta real</strong> (gasta: poucos a algumas dezenas de centavos). Resultado esperado: os passos (uma ou mais chamadas ao modelo e ao menos uma consulta), a resposta, o SQL e o custo. Leia o SQL com olhos de analista: ele filtra pelo <code>status</code>? Qual período usou para "último trimestre"? A resposta declarou essas escolhas?</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -m assistente.agente_sql "Qual categoria teve a maior receita no último trimestre?" --verboso
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t11" data-progress> <strong>Passo 11: verifique o número sem o modelo.</strong> Escreva você mesmo uma consulta que responda à mesma pergunta (no console do BigQuery, ou adaptando o <code>dia03_explorar.py</code>) e compare com a resposta do agente. Anote: bateu? Se não, a diferença é de interpretação ou de erro? Isso é o embrião do eval do Dia 4.</label></li>
+  <li><label><input type="checkbox" id="d03-t12" data-progress> <strong>Passo 12: provoque a recusa e a honestidade.</strong> Pergunte sobre a tabela proibida. Resultado esperado, em uma de duas formas: o modelo tenta consultar <code>events</code>, a camada segura devolve <code>ERRO</code> (tabelas não permitidas) e ele se corrige; ou já diz de início que esses dados não estão disponíveis. Nos dois casos a resposta final explica que não pode consultar, e <strong>não traz números inventados</strong>.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -m assistente.agente_sql "Quantos eventos de navegação (tabela events) tivemos ontem?" --verboso
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t13" data-progress> <strong>Passo 13: acione os freios.</strong> Rode com um orçamento irrisório e depois com uma só iteração. Resultado esperado: terminam com a mensagem de orçamento atingido e de limite de iterações, respectivamente (o programa retorna código 1 e escreve o motivo em ATENÇÃO; no primeiro caso a mensagem mostra US$ 0.00 por arredondamento). Cada uma gasta uma chamada ao modelo e uma consulta pequena ao BigQuery (o freio é conferido depois que as ferramentas rodam).</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -m assistente.agente_sql "Quantos pedidos foram feitos em 2024?" --orcamento 0.001
+uv run python -m assistente.agente_sql "Quantos pedidos foram feitos em 2024?" --max-iteracoes 1
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t14" data-progress> <strong>Passo 14: a API.</strong> Faça as alterações do Exemplo 5. Escreva <code>tests/test_api_perguntar.py</code> com três testes no padrão do <code>test_api.py</code> do Dia 2 (troque <code>get_agente</code> por um fake via <code>dependency_overrides</code>, devolvendo um <code>RespostaDados</code> montado à mão): sucesso com <code>meta.chamadas_llm</code> correto, <code>erro</code> do agente virando 502 com o motivo, e pergunta curta virando 422 <em>sem chamar o agente</em>. Rode a suíte inteira. Resultado esperado: <code>55 passed</code> sem contar os seus três novos (26 dos Dias 1 e 2, mais 19 + 10 de hoje), sem rede. Depois suba o servidor e faça uma pergunta real (gasta).</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run pytest -q
+uv run uvicorn assistente.api:app --reload
+# em outro terminal:
+$corpo = @{ pergunta = "Quais as 3 marcas com maior receita?" } | ConvertTo-Json
+Invoke-RestMethod -Uri http://127.0.0.1:8000/perguntar -Method Post -ContentType "application/json" -TimeoutSec 120 -Body ([System.Text.Encoding]::UTF8.GetBytes($corpo))
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-t15" data-progress> <strong>Passo 15: commit do dia</strong> (incluindo <code>docs/schema_thelook.md</code>). Resultado esperado: <code>git status</code> limpo e sem <code>.env</code>.</label></li>
+</ul>
+</section>
+
+<!-- ============ EXERCÍCIOS ============ -->
+<section class="secao" id="exercicios">
+<h2>Exercícios</h2>
+
+<h3>Quiz</h3>
+
+<div class="quiz" id="d03-q1">
+  <p class="pergunta">No loop de tool use, quem executa a consulta SQL no BigQuery?</p>
+  <button class="opcao" type="button">O modelo, dentro da API da Anthropic, usando as suas credenciais do Google.</button>
+  <button class="opcao" type="button" data-correta>O seu código: o modelo só devolve um bloco <code>tool_use</code> com o nome e os argumentos; você executa e devolve o resultado.</button>
+  <button class="opcao" type="button">O SDK da Anthropic, automaticamente, ao receber o <code>tool_use</code>.</button>
+  <button class="opcao" type="button">A API, quando a ferramenta está marcada com <code>strict: true</code>.</button>
+  <div class="explicacao">O modelo nunca executa nada: só gera o pedido estruturado. Por isso a validação e os limites ficam no seu código. No loop manual o SDK não executa ferramentas, e <code>strict</code> só garante a forma dos argumentos.</div>
+</div>
+
+<div class="quiz" id="d03-q2">
+  <p class="pergunta">O modelo respondeu com <code>stop_reason == "tool_use"</code> e dois blocos <code>tool_use</code>. O que o código manda na chamada seguinte?</p>
+  <button class="opcao" type="button">Duas mensagens <code>user</code>, uma por resultado, na ordem em que terminarem.</button>
+  <button class="opcao" type="button">Só o resultado do primeiro bloco; o modelo repete o segundo pedido.</button>
+  <button class="opcao" type="button">Uma mensagem <code>assistant</code> contendo os dois resultados.</button>
+  <button class="opcao" type="button" data-correta>A mensagem <code>assistant</code> original, inteira, e uma única mensagem <code>user</code> com um <code>tool_result</code> para cada <code>tool_use_id</code>.</button>
+  <div class="explicacao">O histórico precisa ficar consistente: todo <code>tool_use</code> é seguido, na mensagem imediatamente posterior, por um <code>tool_result</code> com o mesmo id. Resultados em mensagens separadas, ou faltando, fazem a API devolver 400.</div>
+</div>
+
+<div class="quiz" id="d03-q3">
+  <p class="pergunta">Por que o código checa o <code>stop_reason</code> antes de ler o conteúdo da resposta?</p>
+  <button class="opcao" type="button" data-correta>Porque ele diz o que fazer: <code>tool_use</code> pede execução, <code>end_turn</code> é a resposta final, <code>max_tokens</code> é resposta cortada e <code>refusal</code> chega como HTTP 200 sem conteúdo útil.</button>
+  <button class="opcao" type="button">Porque o conteúdo vem vazio sempre que o <code>stop_reason</code> não é <code>end_turn</code>.</button>
+  <button class="opcao" type="button">Porque a API devolve erro 4xx quando o modelo recusa.</button>
+  <button class="opcao" type="button">Porque o campo <code>usage</code> só é preenchido depois dessa checagem.</button>
+  <div class="explicacao">Sem olhar o motivo da parada, você trata resposta cortada como completa e recusa como resposta. A recusa chega com status 200: só o <code>stop_reason</code> a revela.</div>
+</div>
+
+<div class="quiz" id="d03-q4">
+  <p class="pergunta">O modelo acrescenta <code>LIMIT 10</code> ao SQL. O que acontece com o custo da consulta no BigQuery?</p>
+  <button class="opcao" type="button">Cai quase a zero: o BigQuery lê só 10 linhas.</button>
+  <button class="opcao" type="button">Dobra, porque o BigQuery precisa ordenar tudo antes.</button>
+  <button class="opcao" type="button" data-correta>Não muda: o custo é pelos bytes lidos das colunas referenciadas. Para economizar, selecione menos colunas, filtre e use <code>maximum_bytes_billed</code>.</button>
+  <button class="opcao" type="button">Fica gratuito, porque consultas com LIMIT usam o cache.</button>
+  <div class="explicacao"><code>LIMIT</code> limita o que é <em>devolvido</em>, não o que é <em>lido</em>. O projeto limita linhas por <code>max_results</code> e protege o bolso com o limite de bytes.</div>
+</div>
+
+<div class="quiz" id="d03-q5">
+  <p class="pergunta">Por que <code>validar_sql</code> usa o <code>statement_type</code> do dry-run em vez de verificar se o texto começa com SELECT?</p>
+  <button class="opcao" type="button">Porque o dry-run é mais rápido que uma expressão regular.</button>
+  <button class="opcao" type="button" data-correta>Porque o texto engana (comentários, <code>WITH ... DELETE</code>, vários comandos, caixa mista), e o BigQuery informa o que a instrução realmente é, sem executá-la.</button>
+  <button class="opcao" type="button">Porque o BigQuery não aceita SELECT em texto simples.</button>
+  <button class="opcao" type="button">Porque o prompt já impede qualquer comando que não seja SELECT.</button>
+  <div class="explicacao">Validação por texto é contornável; a informação confiável vem de quem analisou a consulta. O prompt orienta o modelo, mas não é barreira.</div>
+</div>
+
+<div class="quiz" id="d03-q6">
+  <p class="pergunta">Por que a data de hoje vai na mensagem do usuário e não no system prompt?</p>
+  <button class="opcao" type="button">Porque o <code>system</code> não aceita datas.</button>
+  <button class="opcao" type="button">Porque o modelo ignora datas que aparecem no <code>system</code>.</button>
+  <button class="opcao" type="button">Para que o modelo trate a data como parte da pergunta do usuário.</button>
+  <button class="opcao" type="button" data-correta>Porque o prompt caching reaproveita um prefixo idêntico; uma data no <code>system</code> muda o prefixo e anula o cache.</button>
+  <div class="explicacao">Em caching, qualquer byte diferente antes do ponto de corte invalida o resto. Mantenha estático o que vem primeiro (regras, esquema, ordem das ferramentas) e jogue o que muda para o final.</div>
+</div>
+
+<div class="quiz" id="d03-q7">
+  <p class="pergunta">Uma ferramenta devolve <code>is_error: true</code> com "Tabelas não permitidas: ...events". O que você espera do loop?</p>
+  <button class="opcao" type="button">Levantar uma exceção e devolver 500 ao usuário.</button>
+  <button class="opcao" type="button">Repetir a mesma chamada até funcionar.</button>
+  <button class="opcao" type="button" data-correta>Devolver a mensagem ao modelo como <code>tool_result</code>: ele pode corrigir o SQL ou explicar que não consegue. O limite de iterações e o orçamento impedem a repetição infinita.</button>
+  <button class="opcao" type="button">Ignorar o erro e reaproveitar o último SQL bem-sucedido.</button>
+  <div class="explicacao">Erro de ferramenta é informação para o modelo, e a mensagem foi escrita para isso. Já a segurança não depende dele corrigir: a consulta proibida simplesmente não roda.</div>
+</div>
+
+<div class="quiz" id="d03-q8">
+  <p class="pergunta">Qual afirmação sobre a segurança do SQL gerado está correta?</p>
+  <button class="opcao" type="button" data-correta>A segurança vem de controles em código e credenciais (dry-run, tabelas permitidas, limite de bytes, conta somente leitura). Instruir o modelo no prompt reduz erros, mas não é controle de segurança.</button>
+  <button class="opcao" type="button">Basta o prompt dizer que só SELECT é permitido.</button>
+  <button class="opcao" type="button">Basta usar <code>strict: true</code>, que garante SQL seguro.</button>
+  <button class="opcao" type="button">Basta não listar as tabelas proibidas no esquema do prompt.</button>
+  <div class="explicacao">O prompt pode ser contornado por injeção. <code>strict</code> garante a forma dos argumentos, não a segurança do conteúdo. Omitir a tabela do esquema ajuda, mas o modelo pode adivinhar nomes: a trava precisa estar em código (<code>referenced_tables</code>).</div>
+</div>
+
+<h3>Exercícios práticos</h3>
+
+<article class="exercicio" id="d03-ex1">
+  <header><span class="nivel basico">Básico</span><h4>Proibir SELECT * (com teste primeiro)</h4><span class="tempo">25 min</span></header>
+  <p>O custo no BigQuery depende das colunas lidas, e o prompt só <em>pede</em> ao modelo que selecione poucas. Faça o código impor: <code>validar_sql</code> deve rejeitar <code>SELECT *</code> (inclusive <code>SELECT DISTINCT *</code> e variações de caixa e espaços) com uma mensagem que diga ao modelo o que fazer, e <strong>sem chamar o BigQuery</strong>. <code>COUNT(*)</code> continua permitido. Escreva o teste antes da implementação.</p>
+  <ul class="criterios"><li>O teste novo falha antes e passa depois da mudança.</li><li>A rejeição acontece antes do dry-run (<code>cliente.chamadas == []</code>).</li><li>A suíte inteira continua verde. Atenção: <em>um teste existente vai quebrar</em>. Descubra qual, entenda por quê e conserte o teste, não a regra.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Uma expressão regular com <code>\bselect\s+(distinct\s+)?\*</code> e a flag de caixa cobre os casos, e <code>COUNT(*)</code> não casa porque ali o <code>*</code> vem depois de um parêntese. Coloque a verificação junto da dos metadados, ainda antes de chamar o BigQuery. Rode toda a suíte e leia a falha.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="alteração em src/assistente/bq.py"><pre><code class="language-text"># --- 1) no topo do bq.py, junto do _METADADOS ---------------------------------------------
+_SELECT_ASTERISCO = re.compile(r"\bselect\s+(distinct\s+)?\*", re.IGNORECASE)
+
+# --- 2) dentro de validar_sql, logo depois do bloqueio de metadados ----------------------
+    if _SELECT_ASTERISCO.search(sql):
+        return _rejeitar(
+            "SELECT * não é permitido: liste só as colunas necessárias "
+            "(no BigQuery o custo depende das colunas lidas)."
+        )
+</code></pre></figure>
+    <figure class="codigo" data-arquivo="tests/test_sem_asterisco.py"><pre><code class="language-python">"""Exercício 1 (Dia 3): validar_sql rejeita SELECT *."""
+import pytest
+
+from assistente import bq
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM `bigquery-public-data.thelook_ecommerce.orders`",
+        "select   *   from `bigquery-public-data.thelook_ecommerce.orders`",
+        "SELECT DISTINCT * FROM `bigquery-public-data.thelook_ecommerce.orders`",
+    ],
+)
+def test_select_asterisco_e_rejeitado_sem_chamar_o_bigquery(instalar_bq, sql):
+    cliente = instalar_bq()
+    v = bq.validar_sql(sql)
+    assert not v.ok and "SELECT *" in v.motivo
+    assert cliente.chamadas == []
+
+
+def test_count_asterisco_continua_permitido(instalar_bq):
+    instalar_bq()
+    sql = "SELECT COUNT(*) AS n FROM `bigquery-public-data.thelook_ecommerce.orders`"
+    assert bq.validar_sql(sql).ok
+</code></pre></figure>
+    <p>A verificação por texto é aceitável aqui porque errar custa pouco (a pergunta é recusada e o modelo reescreve), ao contrário de decidir se um DELETE roda, tarefa do dry-run. A mensagem diz o que fazer, e o modelo se corrige na iteração seguinte. O teste que quebra é <code>test_tabela_proibida_e_rejeitada</code>: ele usa <code>SELECT * FROM events</code>, e agora a regra do asterisco rejeita primeiro, então a mensagem já não menciona <code>events</code> e a asserção falha. O teste dependia, sem querer, de um SQL com asterisco. Conserte o <em>teste</em>, trocando o SQL por <code>SELECT order_id FROM events</code>, que isola o que ele quer provar. Moral: cada teste deve variar uma coisa só.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d03-ex1-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d03-ex2">
+  <header><span class="nivel intermediario">Intermediário</span><h4>Uma segunda ferramenta, com argumento restrito por enum</h4><span class="tempo">35 min</span></header>
+  <p>Acrescente ao registro a ferramenta <code>contar_linhas(tabela)</code>, que devolve quantas linhas uma tabela do dataset tem, para o modelo dimensionar uma tabela antes de consultá-la. O argumento <code>tabela</code> deve ser restrito por <code>enum</code> às tabelas permitidas, e o código <strong>não pode confiar só no enum</strong>. Reaproveite a camada segura (nada de usar o cliente do BigQuery direto) e escreva testes com o BigQuery falso.</p>
+  <ul class="criterios"><li>O schema da ferramenta usa <code>enum</code> sem incluir <code>events</code> e a definição sai com <code>strict: True</code>.</li><li>Chamar a função com uma tabela proibida devolve <code>is_error</code>, <em>sem nenhuma chamada ao BigQuery</em>.</li><li>A ferramenta passa pela mesma validação e pelos mesmos limites da <code>executar_sql_seguro</code>.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>A função monta o SQL com o nome da tabela depois de checar que ele está em <code>TABELAS_PERMITIDAS</code>, e chama <code>bq.executar_sql_seguro</code>. Para o modelo enxergar a nova ferramenta, o agente precisa receber o nome dela na lista de <code>definicoes</code> (e o módulo precisa ser importado para o registro acontecer).</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="src/assistente/ferramentas_extra.py"><pre><code class="language-python">"""Exercício 2 (Dia 3): uma segunda ferramenta no registry, com argumento restrito por enum."""
+import json
+
+from assistente import bq
+from assistente.bq import SQLInvalido
+from assistente.config import BQ_DATASET, TABELAS_PERMITIDAS
+from assistente.ferramentas import Ferramenta, registrar
+
+
+def _contar_linhas(tabela: str) -&gt; str:
+    """Conta as linhas de uma tabela PERMITIDA. O nome nunca é concatenado sem checagem."""
+    if tabela not in TABELAS_PERMITIDAS:  # defesa em profundidade: o enum do schema não basta
+        raise SQLInvalido(f"Tabela não permitida: {tabela}. Use uma de: {', '.join(sorted(TABELAS_PERMITIDAS))}.")
+    resultado = bq.executar_sql_seguro(f"SELECT COUNT(*) AS n FROM `{BQ_DATASET}.{tabela}`")
+    return json.dumps({"tabela": tabela, "linhas": resultado.linhas[0]["n"]})
+
+
+registrar(
+    Ferramenta(
+        nome="contar_linhas",
+        descricao="Conta quantas linhas uma tabela do dataset de e-commerce tem. Use para dimensionar uma tabela antes de consultá-la.",
+        schema={
+            "type": "object",
+            "properties": {"tabela": {"type": "string", "enum": sorted(TABELAS_PERMITIDAS)}},
+            "required": ["tabela"],
+            "additionalProperties": False,
+        },
+        funcao=_contar_linhas,
+    )
+)
+</code></pre></figure>
+    <figure class="codigo" data-arquivo="tests/test_ferramentas_extra.py"><pre><code class="language-python">"""Testes da ferramenta contar_linhas, com BigQuery falso."""
+import json
+
+import pytest
+
+from assistente import ferramentas
+from assistente import ferramentas_extra  # noqa: F401  (o import registra a ferramenta)
+from conftest import JobFalso
+
+
+def test_schema_restringe_as_tabelas_com_enum():
+    [d] = ferramentas.definicoes(["contar_linhas"])
+    assert "events" not in d["input_schema"]["properties"]["tabela"]["enum"]
+    assert d["strict"] is True
+
+
+def test_conta_linhas_de_tabela_permitida(instalar_bq):
+    cliente = instalar_bq(job_dry_run=JobFalso(colunas=["n"], linhas=[(1234,)]))
+    conteudo, is_error = ferramentas.executar("contar_linhas", {"tabela": "orders"})
+    assert not is_error and json.loads(conteudo) == {"tabela": "orders", "linhas": 1234}
+    assert "thelook_ecommerce.orders" in cliente.chamadas[0][0]
+
+
+def test_tabela_proibida_e_recusada_mesmo_que_o_enum_seja_ignorado(instalar_bq):
+    cliente = instalar_bq()
+    conteudo, is_error = ferramentas.executar("contar_linhas", {"tabela": "events"})
+    assert is_error and "não permitida" in conteudo
+    assert cliente.chamadas == []  # nem o dry-run foi chamado
+</code></pre></figure>
+    <p>O <code>enum</code> é a primeira barreira, mas <strong>a função repete a checagem</strong>: ela também pode ser chamada por um servidor MCP, por outro agente ou por um teste, que não passam pelo schema. O nome da tabela só entra no SQL depois de validado, e a consulta ainda passa pelo <code>executar_sql_seguro</code>. O terceiro teste prova isso: ignorando o enum, a tabela proibida morre antes do dry-run. Para o agente usá-la, importe <code>assistente.ferramentas_extra</code> e passe <code>[FERRAMENTA_SQL, "contar_linhas"]</code> a <code>definicoes</code>; ordem estável preserva o cache.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d03-ex2-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d03-ex3">
+  <header><span class="nivel intermediario">Intermediário</span><h4>Uma variante de prompt com few-shot</h4><span class="tempo">30 min</span></header>
+  <p>Registre em <code>PROMPTS</code> a variante <code>"v1_fewshot"</code>: o prompt v1 com um bloco <code>&lt;exemplos&gt;</code> de dois pares pergunta e SQL (um simples, um com JOIN e filtro de status), colocado <em>antes</em> do formato da resposta, <strong>sem alterar o resto do texto</strong>. Escreva um teste que garanta isso. Opcional (gasta): rode as mesmas três perguntas com <code>v1</code> e <code>v1_fewshot</code> e compare passos e custo. Antes de rodar, escreva o que você <em>espera</em> que mude.</p>
+  <ul class="criterios"><li>Os exemplos usam só colunas que existem no seu esquema (confira cada SQL no BigQuery).</li><li>Os marcadores <code>{{DATASET}}</code> dos exemplos também são preenchidos.</li><li>O teste prova que removendo o bloco de exemplos sobra exatamente a v1.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Como <code>PROMPT_V1</code> é uma string, <code>PROMPT_V1.replace("&lt;formato_da_resposta&gt;", EXEMPLOS + "&lt;formato_da_resposta&gt;")</code> insere o bloco no lugar certo. Para o teste, recorte o trecho entre os dois marcadores e compare o resto com a v1.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="src/assistente/ex3_fewshot.py"><pre><code class="language-python">"""Exercício 3 (Dia 3): variante de prompt com few-shot, registrada ao lado da v1."""
+from assistente.prompts import PROMPT_V1, PROMPTS
+
+EXEMPLOS = """\
+&lt;exemplos&gt;
+Pergunta: Quantos pedidos foram cancelados em 2025?
+SQL: SELECT COUNT(*) AS pedidos_cancelados
+     FROM `{{DATASET}}.orders`
+     WHERE status = 'Cancelled' AND EXTRACT(YEAR FROM created_at) = 2025
+
+Pergunta: Quais as 3 marcas com maior receita, ignorando itens cancelados e devolvidos?
+SQL: SELECT p.brand, SUM(oi.sale_price) AS receita
+     FROM `{{DATASET}}.order_items` AS oi
+     JOIN `{{DATASET}}.products` AS p ON p.id = oi.product_id
+     WHERE oi.status NOT IN ('Cancelled', 'Returned')
+     GROUP BY p.brand
+     ORDER BY receita DESC
+     LIMIT 3
+&lt;/exemplos&gt;
+
+"""
+
+# Os exemplos entram ANTES do formato da resposta. O restante do prompt é idêntico à v1.
+PROMPTS["v1_fewshot"] = PROMPT_V1.replace("&lt;formato_da_resposta&gt;", EXEMPLOS + "&lt;formato_da_resposta&gt;")
+</code></pre></figure>
+    <figure class="codigo" data-arquivo="tests/test_fewshot.py"><pre><code class="language-python">from assistente import prompts
+from assistente import ex3_fewshot  # noqa: F401  (o import registra a variante)
+
+
+def test_variante_inclui_exemplos_e_mantem_o_resto(schema_falso):
+    v1 = prompts.montar_system("v1")
+    few = prompts.montar_system("v1_fewshot")
+    assert "&lt;exemplos&gt;" in few and "&lt;exemplos&gt;" not in v1
+    assert "{{" not in few  # {{DATASET}} dos exemplos também foi preenchido
+    assert few.replace(few[few.index("&lt;exemplos&gt;"):few.index("&lt;formato_da_resposta&gt;")], "") == v1
+</code></pre></figure>
+    <p>Construir a variante por <code>replace</code> sobre a v1 garante que a <em>única</em> diferença é o bloco de exemplos: se mais de uma coisa muda, você não sabe o que causou o ganho. O teste codifica a promessa (tirando o bloco, volta a v1). Para usar na CLI, registre antes: um script de duas linhas que importa <code>assistente.ex3_fewshot</code> e chama <code>perguntar_dados(..., versao_prompt="v1_fewshot")</code>. Na comparação opcional, o provável é o custo subir um pouco e a qualidade só mudar em perguntas parecidas com os exemplos. Com três perguntas você não prova nada: o Dia 4 conserta isso com 30 perguntas e intervalo de confiança.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d03-ex3-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d03-ex4">
+  <header><span class="nivel desafio">Desafio</span><h4>Conter o crescimento do contexto</h4><span class="tempo">50 min</span></header>
+  <p>Cada iteração do loop reenvia resultados de ferramentas antigos, e eles dominam o histórico (uma consulta pode devolver milhares de caracteres). Escreva <code>compactar_resultados_antigos(mensagens, manter_ultimos=1)</code>: devolve uma <strong>lista nova</strong> em que o conteúdo dos <code>tool_result</code> mais antigos é trocado por um resumo de uma linha. Mantém intactos os <code>manter_ultimos</code> turnos mais recentes e <strong>nunca mexe em erros</strong> (<code>is_error</code>). Não altera a lista original. Depois diga onde a chamaria no loop e <strong>o que ela custa em outro lugar</strong>.</p>
+  <ul class="criterios"><li>Testes: poda dos antigos, preservação do recente e dos erros, original intacto, histórico menor.</li><li>Você aponta o ponto exato do loop onde aplicar (e por que não mutar a lista original).</li><li>Você explica ao menos dois trade-offs da poda.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Ache os índices das mensagens <code>user</code> cujo conteúdo é uma lista com blocos <code>tool_result</code>; todos menos os últimos <code>manter_ultimos</code> são "antigos". Use <code>{**bloco, "content": resumo}</code> para criar cópias em vez de editar. Lembre do que o prompt caching exige do prefixo.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="src/assistente/compactar.py"><pre><code class="language-python">"""Exercício 4 (Dia 3): poda de resultados antigos para conter o crescimento do contexto."""
+from typing import Any
+
+
+def compactar_resultados_antigos(mensagens: list[dict[str, Any]], manter_ultimos: int = 1) -&gt; list[dict[str, Any]]:
+    """Troca o conteúdo de tool_results ANTIGOS por um resumo de uma linha.
+
+    - Mantém intactos os `manter_ultimos` turnos de tool_result mais recentes.
+    - Nunca toca em erros (is_error): a mensagem de erro é curta e útil para o modelo.
+    - Devolve uma lista NOVA; não altera `mensagens`.
+    """
+    indices = [
+        i for i, m in enumerate(mensagens)
+        if m["role"] == "user" and isinstance(m["content"], list)
+        and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in m["content"])
+    ]
+    antigos = set(indices[:-manter_ultimos]) if manter_ultimos &gt; 0 else set(indices)
+
+    novas: list[dict[str, Any]] = []
+    for i, mensagem in enumerate(mensagens):
+        if i not in antigos:
+            novas.append(mensagem)
+            continue
+        blocos = []
+        for bloco in mensagem["content"]:
+            if bloco.get("type") == "tool_result" and not bloco.get("is_error"):
+                resumo = f"[resultado antigo omitido: {len(str(bloco['content']))} caracteres]"
+                bloco = {**bloco, "content": resumo}
+            blocos.append(bloco)
+        novas.append({**mensagem, "content": blocos})
+    return novas
+</code></pre></figure>
+    <p>Aplicação no loop: logo antes de cada <code>cliente.messages.create</code>, passe <code>compactar_resultados_antigos(mensagens)</code> como <code>messages</code>, mantendo <code>mensagens</code> completa para auditoria. Trade-offs: (1) <strong>perda de informação</strong>: se a resposta depender de um número de uma consulta antiga, o modelo não o vê mais e pode errar ou refazer a consulta, gastando o que queria economizar; (2) <strong>cache</strong>: alterar uma mensagem do meio muda o prefixo dali em diante, então você troca economia de tokens por acertos de cache perdidos. Os testes seguem os critérios acima (poda dos antigos, recente e erros intactos, original preservado, histórico menor), e cada um tem poucas linhas. A poda só compensa com resultados grandes e muitas iterações, e deve ser <em>medida</em>. Neste agente (8 iterações no máximo, resultados já compactos) o ganho provavelmente é pequeno: saber quando <em>não</em> otimizar também é ofício.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d03-ex4-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d03-ex5">
+  <header><span class="nivel arquiteto">Pensamento de arquiteto</span><h4>SQL livre ou ferramentas de negócio fechadas?</h4><span class="tempo">20 min</span></header>
+  <p>Uma alternativa à ferramenta <code>executar_sql_seguro</code> são ferramentas fechadas, como <code>receita_por_categoria(inicio, fim)</code> e <code>pedidos_por_status(inicio, fim)</code>, em que o modelo escolhe a ferramenta e os parâmetros, e o SQL é escrito por você. Compare as duas abordagens em flexibilidade, segurança, correção das respostas, testabilidade, custo e manutenção, e recomende uma para uma empresa que quer liberar o assistente para 200 analistas. Escreva sua análise antes de abrir a resposta-modelo.</p>
+  <details class="solucao"><summary>Ver resposta-modelo</summary>
+    <p><strong>SQL livre:</strong> cobre qualquer pergunta e custa pouco para manter, mas a <strong>correção depende do modelo acertar joins, filtros de status e datas</strong> (o erro silencioso: o SQL roda e o número está errado), a superfície de ataque é grande, o custo por pergunta varia e não dá para testar "todas as perguntas". <strong>Ferramentas fechadas:</strong> o SQL é seu, revisado e testado; o número sai sempre igual, a segurança é quase trivial (parâmetros validados), o custo é previsível e o teste é unitário. O preço: cobre só o que você construiu, e o modelo pode escolher a ferramenta errada. <strong>Recomendação:</strong> um híbrido. (1) Ferramentas fechadas para as 10 a 20 perguntas que dominam o uso e para os números de alto risco, com uma definição única de "receita" e "cliente ativo", que é uma camada semântica, o mesmo papel do modelo semântico do seu BI. (2) SQL livre para a cauda longa, <strong>sobre views curadas</strong> (sem dados pessoais) e com a camada segura de hoje, avisando que a resposta é exploratória. (3) Medir: o eval do Dia 4 mostra qual fatia o SQL livre acerta bem; o registro de uso mostra quais perguntas merecem virar ferramenta. Para 200 analistas entram ainda autenticação por usuário, permissões por linha, cotas e auditoria (Dias 10 a 12). O ponto: não é IA contra BI tradicional, é decidir <em>onde</em> a flexibilidade do modelo vale o risco.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d03-ex5-ok" data-progress> Concluí este exercício</label>
+</article>
+</section>
+
+<!-- ============ ARMADILHAS ============ -->
+<section class="secao" id="armadilhas">
+<h2>Armadilhas comuns</h2>
+<details class="armadilha"><summary><code>TypeError: Could not resolve authentication method</code> na primeira pergunta</summary>
+<p><strong>Causa:</strong> a chave da API não foi encontrada (<code>.env</code> ausente, no lugar errado ou comando rodado fora da raiz do projeto). Sem chave, o SDK levanta <code>TypeError</code> na primeira chamada, e não <code>AuthenticationError</code>; por isso a mensagem amigável de chave inválida do CLI não aparece nesse caso.</p>
+<p><strong>Correção:</strong> confira que o <code>.env</code> está na raiz e contém <code>ANTHROPIC_API_KEY=...</code> (a chave real, sem aspas), e rode sempre a partir da raiz.</p>
+</details>
+<details class="armadilha"><summary><code>RuntimeError: Credenciais do Google não encontradas</code>, ou 403 "does not have bigquery.jobs.create permission"</summary>
+<p><strong>Causa:</strong> o login de aplicação do <code>gcloud</code> não foi feito, ou <code>GCP_PROJECT</code> aponta para um projeto sem permissão, sem faturamento ou sem a API do BigQuery habilitada. As consultas são cobradas no <em>seu</em> projeto, mesmo lendo o dataset público.</p>
+<p><strong>Correção:</strong> <code>gcloud auth application-default login</code>, <code>gcloud config set project SEU_PROJETO</code>, o mesmo id em <code>GCP_PROJECT</code>, e confirme no console que a API do BigQuery está ativa.</p>
+</details>
+<details class="armadilha"><summary>400 da API: "tool_use ids were found without tool_result blocks"</summary>
+<p><strong>Causa:</strong> o histórico ficou inconsistente: o turno do assistente não foi anexado, faltou um <code>tool_result</code> para algum <code>tool_use</code>, ou os resultados foram em mensagens separadas (a redação exata da mensagem pode variar).</p>
+<p><strong>Correção:</strong> anexe <code>resp.content</code> inteiro como mensagem <code>assistant</code>, depois <strong>uma</strong> mensagem <code>user</code> com um <code>tool_result</code> por <code>tool_use_id</code>. Imprima <code>mensagens</code> antes da chamada que falhou.</p>
+</details>
+<details class="armadilha"><summary>"Limite de 8 iterações atingido" ou o agente repete a mesma consulta com erro</summary>
+<p><strong>Causa:</strong> o modelo insiste numa coluna que não existe (esquema desatualizado ou incompleto), numa tabela proibida, ou numa consulta que passa do limite de bytes sem entender como reduzir. Subir o limite de iterações só aumenta o gasto.</p>
+<p><strong>Correção:</strong> rode com <code>--verboso</code> e leia o <em>primeiro</em> erro (é ele que induz os seguintes). Regere o esquema, melhore a mensagem de erro da camada segura e só então considere o prompt.</p>
+</details>
+<details class="armadilha"><summary>A resposta vem sem erro algum, com número errado</summary>
+<p><strong>Causa:</strong> a falha mais perigosa do text-to-SQL: o SQL é válido e executa, mas interpreta mal a pergunta (inclui pedidos cancelados na receita, junta tabelas duplicando linhas, usa o trimestre errado). Nenhum teste de código pega isso.</p>
+<p><strong>Correção:</strong> verifique com uma consulta sua (passo 11), peça ao prompt que <em>declare</em> as interpretações e, no Dia 4, meça com um conjunto de perguntas e SQL de referência.</p>
+</details>
+<details class="armadilha"><summary>No PowerShell, o SQL ou o comando <code>-c</code> "perde" caracteres</summary>
+<p><strong>Causa:</strong> a crase é o caractere de escape do PowerShell, e aspas duplas dentro de aspas duplas são removidas ao chamar programas externos. SQL do BigQuery usa crases em nomes de tabela.</p>
+<p><strong>Correção:</strong> coloque o SQL em arquivo ou em script Python (como o <code>dia03_explorar.py</code>), em vez de passá-lo em linha de comando. Nos exemplos de uma linha desta página, o texto fica entre aspas duplas e usa apenas aspas simples por dentro.</p>
+</details>
+</section>
+
+<!-- ============ ENTREVISTA ============ -->
+<section class="secao" id="entrevista">
+<h2>Perguntas de entrevista</h2>
+<details class="armadilha"><summary>Como você impede que um agente text-to-SQL apague ou vaze dados?</summary>
+<p>Com camadas independentes em código, supondo que o modelo pode ser induzido a gerar qualquer SQL: validação por dry-run (tipo da instrução, tabelas referenciadas, bytes estimados), execução com teto de bytes cobrados e de linhas, e credencial só leitura sobre dados mínimos (idealmente views curadas, sem colunas sensíveis). O prompt orienta o modelo, mas não conta como controle. E testo a política com ataques reais, não só com o caso feliz.</p>
+</details>
+<details class="armadilha"><summary>Explique o loop de tool use e quem faz o quê.</summary>
+<p>O modelo não executa nada: ele devolve um bloco <code>tool_use</code> (nome, argumentos, id) e para. Meu código executa a ferramenta, anexa ao histórico o turno do assistente e uma mensagem de usuário com um <code>tool_result</code> por id (com <code>is_error</code> se falhou), e chama de novo, reenviando tudo, porque a API não guarda estado. O loop termina em <code>end_turn</code>, e eu trato <code>max_tokens</code> e <code>refusal</code>, com limites de iterações e de orçamento.</p>
+</details>
+<details class="armadilha"><summary>Como você controla o custo de um agente?</summary>
+<p>Limites duros: máximo de iterações e orçamento em dólares por pergunta, mais teto de bytes nas consultas. Redução do que se envia: resultados de ferramentas compactos e truncados, esquema só com o necessário, poda de resultados antigos quando compensa. Redução do preço por token: <code>effort</code> menor em tarefas simples e prompt caching com <code>system</code> estável. E medir custo por pergunta concluída, não só por chamada.</p>
+</details>
+<details class="armadilha"><summary>O que vai no prompt e o que vai em código?</summary>
+<p>No prompt, o que orienta o julgamento do modelo: papel, convenções de negócio, formato, como lidar com ambiguidade. Em código, tudo o que precisa ser garantido: segurança, limites de custo, validação de formato e regras que não podem falhar. Regra prática: se o erro é aceitável e o modelo pode se corrigir, prompt; se o erro é inaceitável, código.</p>
+</details>
+</section>
+
+<!-- ============ ENTREGA ============ -->
+<section class="secao" id="entrega">
+<h2>Entregável e critério de saída</h2>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d03-f1" data-progress> <code>uv run pytest -q</code> passa (55 testes mais os seus três da API), sem rede, sem chave de API e sem credenciais do Google.</label></li>
+  <li><label><input type="checkbox" id="d03-f2" data-progress> <code>docs/schema_thelook.md</code> foi gerado por <code>gerar_schema.py</code>, não contém <code>events</code> e tem as "Notas de negócio" preenchidas com os valores de <code>status</code> e o período dos dados.</label></li>
+  <li><label><input type="checkbox" id="d03-f3" data-progress> A pergunta "Qual categoria teve a maior receita no último trimestre?" devolve resposta e SQL pela CLI, e você <strong>conferiu o número</strong> com uma consulta sua e anotou se bateu.</label></li>
+  <li><label><input type="checkbox" id="d03-f4" data-progress> Uma pergunta sobre <code>events</code> não produz números inventados: a camada segura recusa a consulta (ou o modelo já declina) e a resposta diz que não pode consultar esses dados.</label></li>
+  <li><label><input type="checkbox" id="d03-f5" data-progress> Você explica, sem olhar: o fluxo do loop, por que <code>LIMIT</code> não reduz custo e por que o prompt não é uma barreira de segurança.</label></li>
+  <li><label><input type="checkbox" id="d03-f6" data-progress> <code>POST /perguntar</code> responde localmente, e o commit não inclui <code>.env</code>.</label></li>
+</ul>
+<p><strong>Commit sugerido:</strong></p>
+<figure class="codigo"><pre><code class="language-powershell">git add -A
+git commit -m "dia 03: text-to-SQL v1 com agente de tool use e SQL protegido"</code></pre></figure>
+<h3>Diário do dia</h3>
+<textarea class="diario" id="d03-diario" rows="6" placeholder="O que aprendi, onde travei, o que o agente errou e o que fica para amanhã (5 linhas bastam)."></textarea>
+</section>
+
+<!-- ============ RECURSOS ============ -->
+<section class="secao" id="recursos">
+<h2>Recursos do dia</h2>
+<ul>
+  <li><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview" target="_blank" rel="noopener">Visão geral de tool use</a> (Anthropic): ciclo de chamada, <code>tool_result</code>, erros.</li>
+  <li><a href="https://www.anthropic.com/engineering/writing-tools-for-agents" target="_blank" rel="noopener">Writing tools for agents</a> (Anthropic Engineering): como desenhar ferramentas que o modelo usa bem.</li>
+  <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Building effective agents</a> (Anthropic Engineering): workflow versus agente (volta no Dia 8).</li>
+  <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">Prompt caching</a>: por que o <code>system</code> estável importa.</li>
+  <li><a href="https://cloud.google.com/bigquery/docs" target="_blank" rel="noopener">Documentação do BigQuery</a>: preços sob demanda, dry-run, <code>INFORMATION_SCHEMA</code> e o dataset público <code>thelook_ecommerce</code>.</li>
+  <li><a href="https://docs.pytest.org" target="_blank" rel="noopener">pytest</a>: fixtures, <code>monkeypatch</code>, <code>parametrize</code>.</li>
+  <li>Pesquise: <em>Prompting best practices</em> (documentação da Anthropic) e <em>AI Engineering</em>, Chip Huyen, capítulo 5 (engenharia de prompt).</li>
+</ul>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

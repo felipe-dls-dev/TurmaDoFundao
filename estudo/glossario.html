@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossário · Arquiteto de IA em 14 dias</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="glossario" data-titulo="Glossário">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Referência · consulte durante os 14 dias</p>
+  <h1>Glossário</h1>
+  <p class="dia-tema">Os termos dos 14 dias em ordem alfabética, com analogias de BI quando ajudam. O link ao lado de cada verbete leva ao dia em que ele é trabalhado.</p>
+</header>
+
+<section class="secao" id="como-usar">
+<h2>Como usar</h2>
+<p>Digite no campo abaixo para filtrar por termo ou por qualquer palavra da definição (por exemplo, "cache" ou "custo"). Os verbetes são curtos de propósito: servem para refrescar a memória, não para substituir a teoria do dia. Termos que dependem de preços, datas de regulação ou nomes de produtos mudam com frequência, então confira nas fontes oficiais antes de tomar decisões com base neles.</p>
+<input type="search" id="filtro-glossario" placeholder="Filtrar termos...">
+</section>
+
+<section class="secao" id="termos">
+<h2>Termos</h2>
+<dl class="glossario">
+
+<div class="verbete" data-termo="A2A"><dt id="a2a">A2A</dt><dd>Agent2Agent: protocolo aberto para agentes de sistemas diferentes conversarem entre si. No curso é só conceito: o MCP liga um agente a ferramentas e dados, o A2A liga um agente a outro agente. <span class="dia-ref"><a href="dia-09.html">Dia 9</a></span></dd></div>
+
+<div class="verbete" data-termo="ACL"><dt id="acl">ACL</dt><dd>Lista de controle de acesso: define quem pode ver cada documento. No RAG, aplica-se como filtro de metadados dentro da consulta, para que o trecho proibido nunca chegue ao modelo. É o equivalente à segurança em nível de linha de um modelo de BI. <span class="dia-ref"><a href="dia-06.html">Dia 6</a> <a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="Acurácia de execução"><dt id="acuracia-de-execucao">Acurácia de execução</dt><dd>Em text-to-SQL, fração das perguntas em que o resultado da consulta gerada é igual ao da consulta de referência. Compara os dados devolvidos, não o texto do SQL, porque duas consultas diferentes podem estar ambas certas. <span class="dia-ref"><a href="dia-04.html">Dia 4</a></span></dd></div>
+
+<div class="verbete" data-termo="Adaptive thinking"><dt id="adaptive-thinking">Adaptive thinking</dt><dd>Raciocínio adaptativo: o modelo decide sozinho se e quanto raciocinar antes de responder. Você influencia a profundidade com o parâmetro <code>effort</code>, não com um orçamento fixo de tokens de pensamento. <span class="dia-ref"><a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="ADR"><dt id="adr">ADR</dt><dd>Architecture Decision Record: documento curto que registra uma decisão com contexto, opções, escolha, consequências e gatilho de revisão. Não se edita depois de aceito; uma nova decisão o substitui. É o "porquê" que o código não guarda. <span class="dia-ref"><a href="dia-13.html">Dia 13</a> <a href="dia-14.html">Dia 14</a></span></dd></div>
+
+<div class="verbete" data-termo="Agente"><dt id="agente">Agente</dt><dd>Sistema em que o LLM decide, em loop, quais ferramentas chamar e quando parar. Dá flexibilidade, mas custa mais e varia mais que um workflow, por isso precisa de limites de iterações, de tempo e de USD. <span class="dia-ref"><a href="dia-08.html">Dia 8</a></span></dd></div>
+
+<div class="verbete" data-termo="AI Act"><dt id="ai-act">AI Act</dt><dd>Regulamento da União Europeia sobre IA (2024/1689). Classifica sistemas por risco (proibido, alto risco, transparência, mínimo) e define obrigações para cada nível. As datas de aplicação são por fases e podem mudar: confirme na fonte oficial. <span class="dia-ref"><a href="dia-13.html">Dia 13</a> <a href="dia-14.html">Dia 14</a></span></dd></div>
+
+<div class="verbete" data-termo="Alucinação"><dt id="alucinacao">Alucinação</dt><dd>Resposta fluente e plausível, mas factualmente errada ou sem base nas fontes. Nasce de o modelo prever texto provável, não verdadeiro. Reduz-se com grounding, ferramentas, citações e verificação, mas não desaparece. <span class="dia-ref"><a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="ANN"><dt id="ann">ANN</dt><dd>Busca aproximada de vizinhos mais próximos: aceita perder um pouco de recall para buscar muito mais rápido em milhões de vetores. Índices como o HNSW são o exemplo comum. Num corpus pequeno, a busca exata em memória basta. <span class="dia-ref"><a href="dia-05.html">Dia 5</a></span></dd></div>
+
+<div class="verbete" data-termo="Aprendizado supervisionado"><dt id="aprendizado-supervisionado">Aprendizado supervisionado</dt><dd>Modelo que aprende a prever um alvo a partir de exemplos rotulados (previsão de demanda, classificação). O não supervisionado procura estrutura sem rótulo, como grupos e anomalias. <span class="dia-ref"><a href="dia-07.html">Dia 7</a></span></dd></div>
+
+<div class="verbete" data-termo="Async/await"><dt id="async-await">Async/await</dt><dd>Concorrência para tarefas limitadas por espera de I/O: enquanto uma chamada de API aguarda, outra avança. Com <code>AsyncAnthropic</code> e <code>asyncio.gather</code>, dezenas de chamadas se sobrepõem. Não acelera trabalho de CPU. <span class="dia-ref"><a href="dia-02.html">Dia 2</a></span></dd></div>
+
+<div class="verbete" data-termo="Atributo de qualidade"><dt id="atributo-de-qualidade">Atributo de qualidade</dt><dd>Também chamado de requisito não funcional (NFR): latência, custo, segurança, disponibilidade, auditabilidade. Diz "quão bem" o sistema funciona e guia as decisões de arquitetura. É o SLA de um painel, aplicado ao sistema inteiro. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="Auto-hospedagem"><dt id="auto-hospedagem">Auto-hospedagem</dt><dd>Rodar um modelo aberto na sua própria infraestrutura (por exemplo, com vLLM ou Ollama) em vez de chamar uma API. Troca custo por token por GPU, operação e atualização, e dá mais controle sobre onde os dados ficam. <span class="dia-ref"><a href="dia-12.html">Dia 12</a></span></dd></div>
+
+<div class="verbete" data-termo="Banco vetorial"><dt id="banco-vetorial">Banco vetorial</dt><dd>Armazena embeddings e busca os mais próximos de um vetor de consulta. Opções vão de uma matriz numpy a pgvector, BigQuery <code>VECTOR_SEARCH</code> e Qdrant. Para dezenas de milhares de chunks, memória costuma bastar. <span class="dia-ref"><a href="dia-05.html">Dia 5</a></span></dd></div>
+
+<div class="verbete" data-termo="Baseline"><dt id="baseline">Baseline</dt><dd>Solução simples (uma regra, um modelo básico, o processo atual) contra a qual tudo é comparado. Sem baseline, você não sabe se a complexidade adicional compensa. <span class="dia-ref"><a href="dia-07.html">Dia 7</a> <a href="dia-14.html">Dia 14</a></span></dd></div>
+
+<div class="verbete" data-termo="Batch API"><dt id="batch-api">Batch API</dt><dd>Processamento assíncrono de muitas requisições com cerca de 50% de desconto. Ideal para evals e rotulagem em massa, sem pressa. Confira condições e limites na documentação. <span class="dia-ref"><a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="BigQuery"><dt id="bigquery">BigQuery</dt><dd>Data warehouse da Google Cloud. No modelo on-demand cobra por bytes lidos, por isso o projeto usa dry-run e <code>maximum_bytes_billed</code> para limitar o custo de cada consulta gerada. <span class="dia-ref"><a href="dia-03.html">Dia 3</a></span></dd></div>
+
+<div class="verbete" data-termo="BM25"><dt id="bm25">BM25</dt><dd>Algoritmo clássico de busca por palavras-chave, que pondera frequência do termo e raridade na coleção. Acha o que a busca semântica perde (siglas, códigos, nomes exatos), por isso entra na busca híbrida. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Busca híbrida"><dt id="busca-hibrida">Busca híbrida</dt><dd>Combina busca por palavras (BM25) com busca semântica (embeddings) e funde os rankings, normalmente com RRF. Cobre as duas falhas: sinônimos escapam do BM25, códigos escapam dos embeddings. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="C4"><dt id="c4">C4</dt><dd>Modelo para desenhar arquitetura em quatro níveis de zoom: contexto, contêineres, componentes e código. Em geral os três primeiros bastam. Cada diagrama responde a um público diferente. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="Cache semântico"><dt id="cache-semantico">Cache semântico</dt><dd>Reaproveita a resposta de uma pergunta "parecida" já respondida, comparando embeddings. Economiza chamadas, mas pode devolver a resposta errada para uma pergunta só aparentemente igual. Meça antes de adotar. <span class="dia-ref"><a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="Cascata de modelos"><dt id="cascata-de-modelos">Cascata de modelos</dt><dd>Um classificador barato resolve os casos fáceis e só os incertos sobem para um modelo mais caro. Funciona quando o limiar de confiança é calibrado em dados, não escolhido por intuição. <span class="dia-ref"><a href="dia-14.html">Dia 14</a> <a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="Chunking"><dt id="chunking">Chunking</dt><dd>Quebrar documentos em trechos (chunks) para indexar. Tamanho, quebra por título e sobreposição afetam diretamente a qualidade da recuperação. Um chunk deve ser entendível sozinho. <span class="dia-ref"><a href="dia-05.html">Dia 5</a></span></dd></div>
+
+<div class="verbete" data-termo="Citação"><dt id="citacao">Citação</dt><dd>Referência ao trecho de origem de cada afirmação, no projeto por id de chunk (<code>fonte#slug</code>). Permite ao usuário verificar e ao eval medir fidelidade. Resposta factual sem citação deve virar recusa. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Cloud Run"><dt id="cloud-run">Cloud Run</dt><dd>Plataforma serverless da Google Cloud para executar contêineres. Escala a zero, mantém revisões para rollback e aceita limite de instâncias, que funciona como teto de custo. <span class="dia-ref"><a href="dia-12.html">Dia 12</a></span></dd></div>
+
+<div class="verbete" data-termo="Confused deputy"><dt id="confused-deputy">Confused deputy</dt><dd>Um componente com muito poder é enganado por quem tem pouco poder e age em nome dele. Um agente com credencial ampla que obedece a uma injection é o caso típico. A defesa é propagar a identidade do usuário e dar menor privilégio. <span class="dia-ref"><a href="dia-09.html">Dia 9</a></span></dd></div>
+
+<div class="verbete" data-termo="Conjunto de teste"><dt id="conjunto-de-teste">Conjunto de teste</dt><dd>Perguntas separadas do conjunto de desenvolvimento, usadas só para medir. Se você ajusta prompts olhando as mesmas perguntas, o número sobe sem que o sistema melhore (overfitting ao conjunto). <span class="dia-ref"><a href="dia-04.html">Dia 4</a></span></dd></div>
+
+<div class="verbete" data-termo="Conta de serviço"><dt id="conta-de-servico">Conta de serviço</dt><dd>Identidade de uma aplicação (não de uma pessoa) na nuvem. Receba só os papéis necessários: para consultar dados no BigQuery, <code>roles/bigquery.jobUser</code> costuma bastar. <span class="dia-ref"><a href="dia-12.html">Dia 12</a></span></dd></div>
+
+<div class="verbete" data-termo="Contexto longo"><dt id="contexto-longo">Contexto longo</dt><dd>Alternativa ao RAG: colocar o material inteiro no prompt, com prompt caching. Um glossário de uns 20 termos cabe com folga; um corpus grande ou com permissões por pessoa, não. A escolha é uma decisão de arquitetura. <span class="dia-ref"><a href="dia-05.html">Dia 5</a></span></dd></div>
+
+<div class="verbete" data-termo="Contextual retrieval"><dt id="contextual-retrieval">Contextual retrieval</dt><dd>Técnica em que cada chunk recebe, antes de ser indexado, uma frase de contexto sobre o documento a que pertence. Reduz falhas de recuperação de trechos que, isolados, perdem o sentido. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Cross-encoder"><dt id="cross-encoder">Cross-encoder</dt><dd>Modelo que lê a pergunta e o trecho juntos e dá uma nota de relevância. É mais preciso que a busca por embeddings, porém mais lento, então reordena só os melhores candidatos (reranking). <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Custo por tarefa"><dt id="custo-por-tarefa">Custo por tarefa</dt><dd>Custo total para concluir uma tarefa com sucesso, somando todas as chamadas do loop e as repetições. É mais honesto que preço por token, porque um modelo barato que erra muito pode sair mais caro. <span class="dia-ref"><a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="Detecção de anomalias"><dt id="deteccao-de-anomalias">Detecção de anomalias</dt><dd>Achar pontos que fogem do padrão de uma série (queda de receita, pico de devoluções). Z-score, z-score robusto e Isolation Forest são técnicas clássicas: aqui, ML clássico vence o LLM em custo e determinismo. <span class="dia-ref"><a href="dia-07.html">Dia 7</a></span></dd></div>
+
+<div class="verbete" data-termo="DPA"><dt id="dpa">DPA</dt><dd>Data Processing Agreement: contrato exigido pelo GDPR com o operador que trata dados pessoais em seu nome (provedor de nuvem, provedor de LLM). Define finalidade, retenção, subprocessadores e medidas de segurança. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="DPIA"><dt id="dpia">DPIA</dt><dd>Avaliação de impacto sobre a proteção de dados (art. 35 do GDPR), exigida quando o tratamento tem alto risco para as pessoas. Documenta finalidade, necessidade, riscos e mitigações antes do início. <span class="dia-ref"><a href="dia-13.html">Dia 13</a> <a href="dia-14.html">Dia 14</a></span></dd></div>
+
+<div class="verbete" data-termo="Drift"><dt id="drift">Drift</dt><dd>Mudança gradual nos dados ou no uso que degrada o sistema sem que nada no código tenha mudado (novas perguntas, novas categorias, novo comportamento do modelo). Detecta-se monitorando distribuições e rodando o eval com frequência. <span class="dia-ref"><a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="Dry-run"><dt id="dry-run">Dry-run</dt><dd>Executar uma consulta no BigQuery sem rodá-la de fato, só para saber o tipo, as tabelas e os bytes que processaria. É a primeira camada de defesa para o SQL gerado pelo modelo. <span class="dia-ref"><a href="dia-03.html">Dia 3</a></span></dd></div>
+
+<div class="verbete" data-termo="Dublê de teste"><dt id="duble-de-teste">Dublê de teste</dt><dd>Objeto falso que substitui uma dependência cara ou lenta nos testes, como um LLM falso ou um cliente BigQuery falso. Torna os testes rápidos, gratuitos e determinísticos. <span class="dia-ref"><a href="dia-02.html">Dia 2</a></span></dd></div>
+
+<div class="verbete" data-termo="Effort"><dt id="effort">Effort</dt><dd>Parâmetro (<code>low</code> a <code>max</code>) que regula quanto esforço o modelo investe: mais raciocínio e mais tokens em níveis altos. Em muitas tarefas, um único modelo com effort menor é a alternativa mais simples ao roteamento. <span class="dia-ref"><a href="dia-01.html">Dia 1</a> <a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="Embedding"><dt id="embedding">Embedding</dt><dd>Vetor de números que representa o significado de um texto: textos parecidos ficam próximos no espaço. Base da busca semântica. A Anthropic não oferece endpoint próprio; o curso usa um modelo local multilíngue. <span class="dia-ref"><a href="dia-05.html">Dia 5</a> <a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="Engenharia de contexto"><dt id="engenharia-de-contexto">Engenharia de contexto</dt><dd>Decidir o que entra na janela de contexto, em que ordem e com que delimitação: instruções, schema, exemplos, resultados de ferramentas. Pense em montar o modelo de dados que o LLM enxerga. <span class="dia-ref"><a href="dia-03.html">Dia 3</a></span></dd></div>
+
+<div class="verbete" data-termo="Estimativa de ordem de grandeza"><dt id="estimativa-de-ordem-de-grandeza">Estimativa de ordem de grandeza</dt><dd>Conta rápida com números redondos e premissas visíveis (volume, pico, tokens, custo) para descobrir quais restrições dominam. Num system design vale mais que um número exato sem conta. <span class="dia-ref"><a href="dia-14.html">Dia 14</a></span></dd></div>
+
+<div class="verbete" data-termo="Eval"><dt id="eval">Eval</dt><dd>Teste automatizado da qualidade do sistema de IA: perguntas com resposta esperada e uma métrica. É o teste de regressão de um sistema probabilístico; sem ele, toda mudança de prompt é aposta. <span class="dia-ref"><a href="dia-04.html">Dia 4</a></span></dd></div>
+
+<div class="verbete" data-termo="Família de modelos"><dt id="familia-de-modelos">Família de modelos</dt><dd>Modelos de um mesmo provedor em tamanhos diferentes: grande (mais capaz e caro), médio e pequeno (mais rápido e barato). O projeto usa <code>claude-opus-5-5</code>, <code>claude-sonnet-5-5</code> e <code>claude-haiku-5-5</code>. <span class="dia-ref"><a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="FastAPI"><dt id="fastapi">FastAPI</dt><dd>Framework Python para APIs, com validação automática por tipos (Pydantic), injeção de dependências e documentação gerada. Entrada inválida vira erro 422 sem código extra. <span class="dia-ref"><a href="dia-02.html">Dia 2</a></span></dd></div>
+
+<div class="verbete" data-termo="Few-shot"><dt id="few-shot">Few-shot</dt><dd>Incluir poucos exemplos de entrada e saída no prompt para mostrar o formato e o critério esperados. Em text-to-SQL, exemplos de perguntas com a consulta correta costumam ajudar mais que descrições longas. <span class="dia-ref"><a href="dia-03.html">Dia 3</a></span></dd></div>
+
+<div class="verbete" data-termo="Fine-tuning"><dt id="fine-tuning">Fine-tuning</dt><dd>Continuar o treino de um modelo com seus próprios exemplos para mudar estilo ou comportamento. Para conhecimento que muda e precisa ser citado, RAG costuma ser mais simples e barato de atualizar. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="FinOps"><dt id="finops">FinOps</dt><dd>Prática de gerenciar custo de nuvem e de IA: medir por tarefa, atribuir a quem gasta, definir orçamentos e alertas. Custo não monitorado é a surpresa clássica de um projeto com LLM. <span class="dia-ref"><a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="GDPR"><dt id="gdpr">GDPR</dt><dd>Regulamento europeu de proteção de dados (RGPD). Exige base legal, minimização, limitação de finalidade, direitos dos titulares, DPA com operadores e cuidado com transferências internacionais. Vale para prompts, logs e índices. <span class="dia-ref"><a href="dia-13.html">Dia 13</a> <a href="dia-10.html">Dia 10</a></span></dd></div>
+
+<div class="verbete" data-termo="Golden dataset"><dt id="golden-dataset">Golden dataset</dt><dd>Conjunto curado de perguntas com respostas de referência, cobrindo tipos, dificuldades, casos-limite, ambiguidade e perguntas sem resposta. É a régua do eval. Pense no "dado dourado" que valida um painel. <span class="dia-ref"><a href="dia-04.html">Dia 4</a></span></dd></div>
+
+<div class="verbete" data-termo="GPAI"><dt id="gpai">GPAI</dt><dd>Modelo de IA de uso geral, como os grandes LLMs. No AI Act, as obrigações específicas recaem sobre quem fornece o modelo; quem o usa para construir um sistema responde pela classificação e pelas obrigações do sistema. Confirme prazos na fonte oficial. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="Grounding"><dt id="grounding">Grounding</dt><dd>Ancorar a resposta em fontes verificáveis (documentos recuperados, resultado de uma consulta) em vez da memória do modelo. É a principal defesa contra alucinação. <span class="dia-ref"><a href="dia-01.html">Dia 1</a> <a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Guardrail"><dt id="guardrail">Guardrail</dt><dd>Controle de entrada ou saída que limita o que o sistema aceita e produz: escopo, PII, injection, formato, citações. Funciona em camadas e não substitui o menor privilégio. <span class="dia-ref"><a href="dia-10.html">Dia 10</a></span></dd></div>
+
+<div class="verbete" data-termo="HNSW"><dt id="hnsw">HNSW</dt><dd>Hierarchical Navigable Small World: índice em grafos para busca aproximada de vizinhos. Navega de camadas esparsas para densas e acha candidatos rápido. Está presente em vários bancos vetoriais. <span class="dia-ref"><a href="dia-05.html">Dia 5</a></span></dd></div>
+
+<div class="verbete" data-termo="Human-in-the-loop"><dt id="human-in-the-loop">Human-in-the-loop</dt><dd>Um humano aprova ou revisa antes de uma ação com efeito (enviar, apagar, decidir sobre uma pessoa). Só tem valor se a pessoa tiver informação e tempo para discordar. <span class="dia-ref"><a href="dia-08.html">Dia 8</a> <a href="dia-14.html">Dia 14</a></span></dd></div>
+
+<div class="verbete" data-termo="HyDE"><dt id="hyde">HyDE</dt><dd>Hypothetical Document Embeddings: o modelo escreve uma resposta hipotética à pergunta e você busca por ela, em vez de pela pergunta crua. Ajuda quando pergunta e documento "falam" de formas muito diferentes. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Idempotência"><dt id="idempotencia">Idempotência</dt><dd>Executar a mesma operação várias vezes produz o mesmo efeito de executá-la uma vez. Essencial para ferramentas de agentes e para filas com reentrega, evitando duplicar efeitos. <span class="dia-ref"><a href="dia-08.html">Dia 8</a></span></dd></div>
+
+<div class="verbete" data-termo="Intervalo de Wilson"><dt id="intervalo-de-wilson">Intervalo de Wilson</dt><dd>Intervalo de confiança para uma proporção, útil com amostras pequenas. Com 24 acertos em 30 perguntas, vai de cerca de 63% a 90%: um número isolado engana. <span class="dia-ref"><a href="dia-04.html">Dia 4</a></span></dd></div>
+
+<div class="verbete" data-termo="ISO/IEC 42001"><dt id="iso-iec-42001">ISO/IEC 42001</dt><dd>Norma de sistema de gestão de IA: processos organizacionais para governar uso de IA de forma responsável e auditável. Complementa o NIST AI RMF em nível conceitual. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="Isolation Forest"><dt id="isolation-forest">Isolation Forest</dt><dd>Algoritmo de detecção de anomalias que isola pontos com cortes aleatórios: pontos raros são isolados com poucos cortes. Está no scikit-learn e dispensa rótulos. <span class="dia-ref"><a href="dia-07.html">Dia 7</a></span></dd></div>
+
+<div class="verbete" data-termo="Janela de contexto"><dt id="janela-de-contexto">Janela de contexto</dt><dd>Quantidade máxima de tokens que o modelo considera de uma vez, somando entrada e saída. Passou do limite, o conteúdo não cabe; mesmo cabendo, mais contexto é mais caro e pode diluir a atenção. <span class="dia-ref"><a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="Latência"><dt id="latencia">Latência</dt><dd>Tempo de resposta, que em LLM tem duas partes: o tempo até o primeiro token e a velocidade de geração dos demais. Respostas longas e raciocínio profundo aumentam o total. <span class="dia-ref"><a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="Lei de Little"><dt id="lei-de-little">Lei de Little</dt><dd>Concorrência = taxa de chegada × tempo de atendimento. Com 1 requisição por segundo e 10 segundos por resposta, há cerca de 10 requisições simultâneas. Serve para dimensionar instâncias e limites. <span class="dia-ref"><a href="dia-14.html">Dia 14</a> <a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="LLM"><dt id="llm">LLM</dt><dd>Large Language Model: modelo treinado para prever o próximo token de um texto. Dessa tarefa simples surgem resumo, tradução, código e raciocínio. A resposta é probabilística, nunca idêntica por garantia. <span class="dia-ref"><a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="LLM como professor, ML como aluno"><dt id="llm-como-professor">LLM como professor, ML como aluno</dt><dd>O LLM rotula uma amostra grande, e um classificador clássico barato treina nesses rótulos e atende o volume. Dá latência baixa e independência do provedor; o LLM fica para os casos incertos. <span class="dia-ref"><a href="dia-14.html">Dia 14</a></span></dd></div>
+
+<div class="verbete" data-termo="LLM-as-judge"><dt id="llm-as-judge">LLM-as-judge</dt><dd>Usar um LLM para avaliar respostas (fidelidade, relevância) quando não há resposta única. Tem vieses (favorece textos longos, o próprio estilo) e precisa ser calibrado contra revisão humana. <span class="dia-ref"><a href="dia-04.html">Dia 4</a> <a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Lock-in"><dt id="lock-in">Lock-in</dt><dd>Dependência de um fornecedor que torna a troca cara. Avalie o custo de sair: formato dos prompts, ferramentas proprietárias, dados e contratos. Documente num ADR e ensaie a troca. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="MAD"><dt id="mad">MAD</dt><dd>Desvio absoluto mediano: medida de dispersão robusta a outliers, usada no z-score robusto (mediana e MAD no lugar de média e desvio padrão), que não é distorcido pela própria anomalia. <span class="dia-ref"><a href="dia-07.html">Dia 7</a></span></dd></div>
+
+<div class="verbete" data-termo="MADR"><dt id="madr">MADR</dt><dd>Markdown Architectural Decision Records: formato de ADR em Markdown, com seções de contexto, opções, decisão e consequências. A versão enxuta cabe em uma página. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="MCP"><dt id="mcp">MCP</dt><dd>Model Context Protocol: padrão aberto para aplicações de IA (hosts e clientes) se conectarem a ferramentas, recursos e prompts expostos por servidores. Troca N×M integrações por N+M. <span class="dia-ref"><a href="dia-09.html">Dia 9</a></span></dd></div>
+
+<div class="verbete" data-termo="MCPServer"><dt id="mcpserver">MCPServer</dt><dd>Classe do SDK Python do MCP para criar um servidor (antes chamada FastMCP; confira o nome na sua versão). Funções com <code>@mcp.tool()</code>, <code>@mcp.resource()</code> e <code>@mcp.prompt()</code> viram capacidades expostas. <span class="dia-ref"><a href="dia-09.html">Dia 9</a></span></dd></div>
+
+<div class="verbete" data-termo="Menor privilégio"><dt id="menor-privilegio">Menor privilégio</dt><dd>Dar a cada componente, ferramenta ou conta só o acesso mínimo de que precisa (somente leitura, tabelas permitidas). Limita o estrago quando algo falha ou é enganado por injection. <span class="dia-ref"><a href="dia-10.html">Dia 10</a> <a href="dia-08.html">Dia 8</a></span></dd></div>
+
+<div class="verbete" data-termo="MRR"><dt id="mrr">MRR</dt><dd>Mean Reciprocal Rank: média de 1 dividido pela posição do primeiro resultado correto. Premia achar a resposta certa no topo da lista. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="nDCG"><dt id="ndcg">nDCG</dt><dd>Métrica de ranking que dá mais peso a resultados relevantes nas primeiras posições e aceita graus de relevância, não só certo ou errado. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="NIST AI RMF"><dt id="nist-ai-rmf">NIST AI RMF</dt><dd>Framework voluntário do governo dos EUA para gestão de risco de IA, organizado em quatro funções: governar, mapear, medir e gerenciar. Útil como vocabulário comum de risco. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="Observabilidade"><dt id="observabilidade">Observabilidade</dt><dd>Capacidade de entender o que o sistema fez a partir do que ele registra: traces, métricas e logs. Em IA inclui prompt, tokens, custo, latência e resultado de cada chamada. <span class="dia-ref"><a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="Overfitting"><dt id="overfitting">Overfitting</dt><dd>O modelo (ou o prompt) se ajusta tanto aos exemplos vistos que perde desempenho em dados novos. Detecta-se comparando o resultado no conjunto de desenvolvimento e no de teste. <span class="dia-ref"><a href="dia-07.html">Dia 7</a> <a href="dia-04.html">Dia 4</a></span></dd></div>
+
+<div class="verbete" data-termo="p50 e p95"><dt id="p50-p95">p50 e p95</dt><dd>Percentis de uma métrica: p50 é a mediana (metade das requisições é mais rápida), p95 é o tempo que 95% não ultrapassam. O p95 mostra a cauda lenta que a média esconde. <span class="dia-ref"><a href="dia-11.html">Dia 11</a> <a href="dia-04.html">Dia 4</a></span></dd></div>
+
+<div class="verbete" data-termo="pgvector"><dt id="pgvector">pgvector</dt><dd>Extensão do PostgreSQL para armazenar embeddings e buscar por similaridade. Junta vetores, filtros SQL e permissões no mesmo banco. É a escolha comum quando já se opera Postgres. <span class="dia-ref"><a href="dia-05.html">Dia 5</a></span></dd></div>
+
+<div class="verbete" data-termo="PII"><dt id="pii">PII</dt><dd>Informação pessoal identificável: nome, e-mail, telefone, endereço, documentos. Deve ser minimizada, mascarada antes de ir para logs ou terceiros e tratada conforme o GDPR. <span class="dia-ref"><a href="dia-10.html">Dia 10</a></span></dd></div>
+
+<div class="verbete" data-termo="Portão de qualidade"><dt id="portao-de-qualidade">Portão de qualidade</dt><dd>Etapa do CI que reprova a mudança se o eval cair abaixo de um limiar (por exemplo, a acurácia ou o recall). Impede que uma alteração de prompt ou de chunking degrade o sistema sem ninguém ver. <span class="dia-ref"><a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="Precision@k"><dt id="precision-at-k">Precision@k</dt><dd>Entre os k trechos recuperados, a fração que é relevante. Complementa o recall@k: um mede o lixo no resultado, o outro o que ficou de fora. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Prompt"><dt id="prompt">Prompt</dt><dd>Todo o texto que o modelo recebe: instruções, contexto, exemplos, pergunta. Prompt bom diz papel, tarefa, formato de saída e restrições com clareza, e se testa com eval. <span class="dia-ref"><a href="dia-03.html">Dia 3</a></span></dd></div>
+
+<div class="verbete" data-termo="Prompt caching"><dt id="prompt-caching">Prompt caching</dt><dd>Reaproveita o prefixo idêntico de um prompt entre chamadas, cobrando a leitura por uma fração do preço normal. Qualquer byte diferente antes do ponto de cache o invalida; verifique em <code>cache_read_input_tokens</code>. <span class="dia-ref"><a href="dia-11.html">Dia 11</a> <a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="Prompt injection"><dt id="prompt-injection">Prompt injection</dt><dd>Instrução maliciosa que tenta mudar o comportamento do modelo. Na injection indireta ela vem escondida num conteúdo lido (documento, linha de tabela, ticket). Não há defesa 100%: use camadas e testes. <span class="dia-ref"><a href="dia-10.html">Dia 10</a></span></dd></div>
+
+<div class="verbete" data-termo="Pydantic"><dt id="pydantic">Pydantic</dt><dd>Biblioteca de validação de dados por modelos tipados. Garante que a saída do LLM e a entrada da API têm o formato esperado; é a base da saída estruturada e do FastAPI. <span class="dia-ref"><a href="dia-02.html">Dia 2</a></span></dd></div>
+
+<div class="verbete" data-termo="RAG"><dt id="rag">RAG</dt><dd>Retrieval-Augmented Generation: busca trechos relevantes numa base e os entrega ao modelo para responder com base neles. Indexa-se offline e consulta-se online. Pense num glossário de negócio consultado antes de responder. <span class="dia-ref"><a href="dia-05.html">Dia 5</a> <a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Rate limit"><dt id="rate-limit">Rate limit</dt><dd>Limite de requisições e de tokens por minuto imposto pelo provedor. Estourar gera erro 429. Em volume alto, dimensione contra os limites da conta ou use processamento em lote. <span class="dia-ref"><a href="dia-11.html">Dia 11</a> <a href="dia-14.html">Dia 14</a></span></dd></div>
+
+<div class="verbete" data-termo="Recall@k"><dt id="recall-at-k">Recall@k</dt><dd>Fração das perguntas em que o trecho correto aparece entre os k primeiros recuperados. Se o recall falha, o modelo nunca viu a resposta: é a primeira métrica a olhar num RAG. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Recusa"><dt id="recusa">Recusa</dt><dd>Duas coisas: o modelo recusando por segurança (<code>stop_reason == "refusal"</code>, que chega com HTTP 200 e precisa ser tratado no código) e o sistema que diz "não encontrei" quando não há fonte, o que é desejável. <span class="dia-ref"><a href="dia-01.html">Dia 1</a> <a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Red teaming"><dt id="red-teaming">Red teaming</dt><dd>Atacar o próprio sistema de forma planejada (injection, vazamento de dados, consultas caras) para achar falhas antes de terceiros. Cada ataque vira um teste de regressão. <span class="dia-ref"><a href="dia-10.html">Dia 10</a></span></dd></div>
+
+<div class="verbete" data-termo="Reranking"><dt id="reranking">Reranking</dt><dd>Segunda passada que reordena os candidatos da busca com um modelo mais preciso (cross-encoder ou um LLM pequeno). Barateia o contexto final: menos trechos, mais relevantes. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Residência de dados"><dt id="residencia-de-dados">Residência de dados</dt><dd>Exigência de que os dados fiquem (e sejam processados) em certa região, comum na UE. Vale para o banco, os logs e o provedor do modelo; confira a região de cada serviço. <span class="dia-ref"><a href="dia-12.html">Dia 12</a></span></dd></div>
+
+<div class="verbete" data-termo="Retry e backoff"><dt id="retry-e-backoff">Retry e backoff</dt><dd>Repetir uma chamada que falhou, esperando um intervalo crescente entre as tentativas. O SDK da Anthropic já faz isso (<code>max_retries</code>), então não escreva um loop próprio por cima. <span class="dia-ref"><a href="dia-11.html">Dia 11</a> <a href="dia-02.html">Dia 2</a></span></dd></div>
+
+<div class="verbete" data-termo="Roteamento de modelos"><dt id="roteamento-de-modelos">Roteamento de modelos</dt><dd>Enviar cada pergunta ao modelo mais barato que dê conta. Só compensa acima de certo volume, e a alternativa a comparar é um único modelo com effort menor. Meça antes de construir. <span class="dia-ref"><a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="Roteiro de system design"><dt id="roteiro-de-system-design">Roteiro de system design</dt><dd>Sequência de 45 minutos: requisitos, estimativa, alto nível, aprofundamento, trade-offs, falhas e custo. A ordem evita desenhar antes de perguntar. <span class="dia-ref"><a href="dia-14.html">Dia 14</a></span></dd></div>
+
+<div class="verbete" data-termo="RRF"><dt id="rrf">RRF</dt><dd>Reciprocal Rank Fusion: funde vários rankings somando 1/(k + posição) de cada resultado. Dispensa normalizar notas de escalas diferentes, por isso é comum na busca híbrida. <span class="dia-ref"><a href="dia-06.html">Dia 6</a></span></dd></div>
+
+<div class="verbete" data-termo="Saída estruturada"><dt id="saida-estruturada">Saída estruturada</dt><dd>Fazer o modelo devolver dados num esquema definido (JSON validado por um modelo Pydantic) em vez de texto livre. Elimina parsing frágil e deixa o resultado verificável pelo código. <span class="dia-ref"><a href="dia-02.html">Dia 2</a></span></dd></div>
+
+<div class="verbete" data-termo="Sazonalidade"><dt id="sazonalidade">Sazonalidade</dt><dd>Padrão que se repete (dia da semana, mês, feriado). Um detector de anomalias que ignora sazonalidade acusa falso alarme todo domingo; compare cada dia com os mesmos dias da semana. <span class="dia-ref"><a href="dia-07.html">Dia 7</a></span></dd></div>
+
+<div class="verbete" data-termo="Secret Manager"><dt id="secret-manager">Secret Manager</dt><dd>Serviço da Google Cloud para guardar chaves e senhas fora do código e das imagens. O Cloud Run os injeta como variáveis de ambiente ou arquivos na hora de rodar. <span class="dia-ref"><a href="dia-12.html">Dia 12</a></span></dd></div>
+
+<div class="verbete" data-termo="Similaridade do cosseno"><dt id="similaridade-do-cosseno">Similaridade do cosseno</dt><dd>Mede o ângulo entre dois vetores: perto de 1, textos de sentido parecido. Com vetores normalizados, o cosseno equivale ao produto escalar, mais barato de calcular. <span class="dia-ref"><a href="dia-05.html">Dia 5</a></span></dd></div>
+
+<div class="verbete" data-termo="stop_reason"><dt id="stop-reason">stop_reason</dt><dd>Campo da resposta que diz por que o modelo parou: <code>end_turn</code> (terminou), <code>tool_use</code> (quer chamar uma ferramenta), <code>max_tokens</code> (cortado) ou <code>refusal</code>. O loop de tool use gira em torno dele. <span class="dia-ref"><a href="dia-03.html">Dia 3</a></span></dd></div>
+
+<div class="verbete" data-termo="Streaming"><dt id="streaming">Streaming</dt><dd>Receber a resposta aos pedaços, conforme é gerada, em vez de esperar o fim. Melhora a latência percebida, embora o tempo total seja o mesmo. <span class="dia-ref"><a href="dia-02.html">Dia 2</a></span></dd></div>
+
+<div class="verbete" data-termo="STRIDE"><dt id="stride">STRIDE</dt><dd>Roteiro de modelagem de ameaças: Spoofing, Tampering, Repudiation, Information disclosure, Denial of service, Elevation of privilege. Percorra cada componente do diagrama com essas seis perguntas. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="System prompt"><dt id="system-prompt">System prompt</dt><dd>Instruções fixas que definem papel, regras e formato da resposta antes da conversa. Não é controle de acesso: pode ser contornado, então segurança não deve depender dele. <span class="dia-ref"><a href="dia-03.html">Dia 3</a> <a href="dia-10.html">Dia 10</a></span></dd></div>
+
+<div class="verbete" data-termo="TCO"><dt id="tco">TCO</dt><dd>Custo total de propriedade: além do preço por token, inclui infraestrutura, operação, manutenção e horas de engenharia. Compare build e buy pelo TCO, não só pela fatura da API. <span class="dia-ref"><a href="dia-13.html">Dia 13</a></span></dd></div>
+
+<div class="verbete" data-termo="Temperatura"><dt id="temperatura">Temperatura</dt><dd>Conceito que controla o quão aleatória é a escolha do próximo token. Os modelos Claude atuais não aceitam <code>temperature</code>, <code>top_p</code> nem <code>top_k</code>; o controle vem de prompt e effort. A variação entre execuções continua. <span class="dia-ref"><a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="Terraform"><dt id="terraform">Terraform</dt><dd>Ferramenta de infraestrutura como código: descreve recursos de nuvem em arquivos versionados. No curso aparece só como conceito e num <code>main.tf</code> mínimo opcional. <span class="dia-ref"><a href="dia-12.html">Dia 12</a></span></dd></div>
+
+<div class="verbete" data-termo="Text-to-SQL"><dt id="text-to-sql">Text-to-SQL</dt><dd>Gerar consultas SQL a partir de perguntas em linguagem natural. Depende do schema e de definições de negócio no contexto, e exige validar o SQL gerado antes de executar. <span class="dia-ref"><a href="dia-03.html">Dia 3</a></span></dd></div>
+
+<div class="verbete" data-termo="Token"><dt id="token">Token</dt><dd>Pedaço de texto (palavra, parte de palavra ou símbolo) que o modelo processa e que é a unidade de cobrança. Português gasta mais tokens que inglês para o mesmo conteúdo; use <code>count_tokens</code> para medir. <span class="dia-ref"><a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="Tool poisoning"><dt id="tool-poisoning">Tool poisoning</dt><dd>Ataque em que a descrição ou o resultado de uma ferramenta (por exemplo, de um servidor MCP de terceiros) contém instruções maliciosas dirigidas ao modelo. Use só servidores confiáveis e trate resultados como dados. <span class="dia-ref"><a href="dia-09.html">Dia 9</a></span></dd></div>
+
+<div class="verbete" data-termo="Tool use"><dt id="tool-use">Tool use</dt><dd>O modelo pede para chamar uma função sua; seu código executa e devolve o resultado, e o modelo continua. O modelo só escolhe e preenche argumentos; quem executa, e valida, é você. <span class="dia-ref"><a href="dia-03.html">Dia 3</a> <a href="dia-08.html">Dia 8</a></span></dd></div>
+
+<div class="verbete" data-termo="Tools, resources e prompts"><dt id="tools-resources-prompts">Tools, resources e prompts</dt><dd>As três capacidades de um servidor MCP: tools (ações que o modelo escolhe), resources (dados que a aplicação anexa) e prompts (modelos que o usuário aciona). Cada uma tem um controlador diferente. <span class="dia-ref"><a href="dia-09.html">Dia 9</a></span></dd></div>
+
+<div class="verbete" data-termo="Tracing"><dt id="tracing">Tracing</dt><dd>Registrar o caminho de uma requisição: o trace é a requisição inteira, cada span é uma etapa (uma chamada ao LLM, uma consulta). Mostra onde o tempo e o dinheiro foram gastos. <span class="dia-ref"><a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="Transporte MCP"><dt id="transporte-mcp">Transporte MCP</dt><dd>Como cliente e servidor MCP conversam: stdio (processo local, simples) ou streamable HTTP (servidor remoto, com autenticação). A escolha depende de onde o servidor roda e de quem o usa. <span class="dia-ref"><a href="dia-09.html">Dia 9</a></span></dd></div>
+
+<div class="verbete" data-termo="Trio letal"><dt id="trio-letal">Trio letal</dt><dd>Combinação perigosa num agente: acesso a dados privados, exposição a conteúdo não confiável e um canal para enviar dados para fora. Quebre pelo menos uma das três pernas. <span class="dia-ref"><a href="dia-10.html">Dia 10</a></span></dd></div>
+
+<div class="verbete" data-termo="TTFT"><dt id="ttft">TTFT</dt><dd>Time to first token: tempo até chegar o primeiro token da resposta. É o que o usuário sente como "começou a responder", e o streaming o torna visível. <span class="dia-ref"><a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="Type hints"><dt id="type-hints">Type hints</dt><dd>Anotações de tipo no Python (<code>def f(x: int) -> str</code>). Não são impostas na execução, mas ferramentas e bibliotecas como Pydantic e FastAPI as usam para validar e documentar. <span class="dia-ref"><a href="dia-02.html">Dia 2</a></span></dd></div>
+
+<div class="verbete" data-termo="uv"><dt id="uv">uv</dt><dd>Gerenciador de pacotes e ambientes Python muito rápido. Cria o ambiente, instala dependências e roda comandos (<code>uv run</code>) a partir do <code>pyproject.toml</code>, com resultado reproduzível. <span class="dia-ref"><a href="dia-01.html">Dia 1</a></span></dd></div>
+
+<div class="verbete" data-termo="Workflow"><dt id="workflow">Workflow</dt><dd>Sequência de passos definida no código (guardar, rotear, recuperar, gerar), em que o LLM cumpre papéis em pontos fixos. É mais barato, previsível e fácil de testar que um agente quando o caminho é conhecido. <span class="dia-ref"><a href="dia-08.html">Dia 8</a></span></dd></div>
+
+<div class="verbete" data-termo="Workload Identity Federation"><dt id="workload-identity-federation">Workload Identity Federation</dt><dd>Permite que um pipeline externo (por exemplo, o GitHub Actions) acesse a Google Cloud sem chave de longa duração guardada como segredo. É a opção recomendada para autenticar o CI. <span class="dia-ref"><a href="dia-11.html">Dia 11</a></span></dd></div>
+
+<div class="verbete" data-termo="Z-score"><dt id="z-score">Z-score</dt><dd>Quantos desvios padrão um valor está da média. Valores acima de uns 3 em módulo costumam ser marcados como anomalia, mas média e desvio são sensíveis a outliers, daí a versão robusta com mediana e MAD. <span class="dia-ref"><a href="dia-07.html">Dia 7</a></span></dd></div>
+
+</dl>
+</section>
+
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,1387 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dia 02 · Python para aplicações de IA</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="dia-02" data-dia="2" data-titulo="Python para aplicações de IA" data-tema="API tipada com saída estruturada, testes sem rede e Docker" data-data="Ter 08/12" data-horas="4h">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Dia 2 · Ter 08/12 · 4h</p>
+  <h1>Python para aplicações de IA: tipos, Pydantic, async, FastAPI e Docker</h1>
+  <p class="dia-tema">Uma API tipada que devolve saída estruturada do LLM, testada sem rede e empacotada em contêiner.</p>
+</header>
+
+<!-- ============ OBJETIVO ============ -->
+<section class="secao" id="objetivo">
+<h2>Objetivo do dia</h2>
+<p>Ontem você mediu o que uma chamada custa. Hoje você coloca o LLM atrás de uma <strong>API com contrato</strong>: a pergunta entra como JSON validado, o modelo devolve uma estrutura (<code>ConsultaEstruturada</code>) que o código consegue executar, e tudo é testado sem rede e empacotado em Docker. Para um arquiteto, esse é o ponto onde "IA" vira "componente de software": entradas e saídas tipadas, falhas traduzidas em status HTTP, dependências substituíveis em teste e um artefato implantável.</p>
+<h3>Ao fim do dia você...</h3>
+<ul class="ao-fim">
+  <li>✅ Tem uma API FastAPI com <code>GET /saude</code> e <code>POST /interpretar</code>, que usa saída estruturada validada pelo Pydantic.</li>
+  <li>✅ Tem testes <code>pytest</code> com LLM falso que passam sem rede e sem custo (<code>dependency_overrides</code>).</li>
+  <li>✅ Roda a API em contêiner com <code>docker run --env-file</code> e confirma que o <code>.env</code> não está na imagem.</li>
+  <li>✅ Explica quando <code>async</code> importa e quando não, e mede a diferença com <code>asyncio.gather</code>.</li>
+  <li>✅ Traduz cada falha do LLM (recusa, saída inválida, limite de taxa) no status HTTP certo.</li>
+</ul>
+<p><strong>Pré-requisitos:</strong> Dia 1 concluído (<code>config.py</code>, <code>llm.py</code>, <code>uv</code>, <code>.env</code>) e Docker Desktop rodando. <strong>Horas:</strong> 4h (1h de teoria e 3h de prática) mais extra opcional.</p>
+</section>
+
+<!-- ============ AGENDA ============ -->
+<section class="secao" id="agenda">
+<h2>Agenda do dia</h2>
+<ol class="agenda">
+  <li><span class="hora">1h</span><div><strong>Teoria</strong><p>Type hints, Pydantic v2, saída estruturada, <code>async/await</code>, FastAPI, testes com LLM falso e Docker.</p></div></li>
+  <li><span class="hora">45min</span><div><strong>Prática 1: schemas e interpretação</strong><p><code>schemas.py</code> e <code>interpretar.py</code>, com uma chamada real ao modelo pequeno.</p></div></li>
+  <li><span class="hora">45min</span><div><strong>Prática 2: a API</strong><p><code>api.py</code>, <code>/saude</code>, <code>/interpretar</code>, tradução de erros.</p></div></li>
+  <li><span class="hora">45min</span><div><strong>Prática 3: testes</strong><p><code>tests/test_api.py</code> com LLM falso.</p></div></li>
+  <li><span class="hora">45min</span><div><strong>Prática 4: Docker</strong><p><code>Dockerfile</code>, <code>.dockerignore</code>, <code>docker run --env-file</code>.</p></div></li>
+  <li><span class="hora">+1-2h</span><div><strong>Extra (opcional)</strong><p>Script assíncrono com <code>gather</code>, streaming e os exercícios 2 a 4.</p></div></li>
+</ol>
+</section>
+
+<!-- ============ TEORIA ============ -->
+<section class="secao" id="teoria">
+<h2>Teoria</h2>
+
+<h3>1. Type hints: o contrato que o editor e o Pydantic leem</h3>
+<p>Type hints são anotações de tipo (<code>def f(x: int) -> str</code>). Em Python puro, <strong>não são verificadas na execução</strong>: <code>f("abc")</code> roda normalmente e só falha se o corpo da função tratar <code>x</code> como número. Seu valor é duplo. O editor (e ferramentas como mypy ou pyright) usa os tipos para autocompletar e achar erros antes de rodar. Bibliotecas como Pydantic e FastAPI <em>leem</em> as anotações em tempo de execução e as transformam em validação.</p>
+<p>O vocabulário que você vai usar: <code>str | None</code> (opcional), <code>list[str]</code>, <code>dict[str, int]</code>, <code>Literal["a", "b"]</code> (só estes valores), <code>Callable[[str], int]</code> (função que recebe str e devolve int) e <code>tuple[A, B]</code>. Neste projeto, os tipos documentam o contrato entre os dias: a assinatura <code>interpretar_pergunta(pergunta: str) -&gt; tuple[ConsultaEstruturada, ResultadoLLM]</code> diz tudo o que o Dia 4 precisa saber para chamá-la.</p>
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p>Type hints são o tipo de dado das colunas de uma tabela: documentam e permitem checagem. Pydantic é o equivalente à validação de qualidade de dados (data quality checks) na entrada de um pipeline: rejeitar a linha ruim na fronteira, em vez de descobrir o problema três transformações depois.</p></aside>
+
+<h3>2. Pydantic v2: validar na fronteira</h3>
+<p>Um <code>BaseModel</code> declara campos tipados e valida a construção. Se os dados não obedecem, levanta <code>ValidationError</code> com a lista de problemas. Os recursos que o projeto usa:</p>
+<ul>
+  <li><strong>Tipos e coerção:</strong> <code>"2026-07-01"</code> vira <code>date</code>; <code>"abc"</code> para um campo <code>int</code> falha.</li>
+  <li><strong><code>Field(...)</code>:</strong> restrições (<code>min_length</code>, <code>ge</code>, <code>le</code>) e <code>description</code>. A descrição é exportada no JSON Schema e, no nosso caso, <strong>vira instrução para o modelo</strong>.</li>
+  <li><strong><code>Literal</code>:</strong> vocabulário fechado. É o que impede o modelo de inventar uma métrica fora da lista.</li>
+  <li><strong>Validadores:</strong> <code>@field_validator</code> para um campo e <code>@model_validator(mode="after")</code> para regras entre campos (por exemplo, fim não anterior ao início).</li>
+  <li><strong><code>model_validate</code>, <code>model_dump</code>, <code>model_json_schema</code>:</strong> entrar com dicionário, sair para dicionário/JSON, e gerar o schema.</li>
+</ul>
+<p>A regra de arquitetura é validar <strong>nas fronteiras</strong>: o JSON que chega pela HTTP e o JSON que volta do LLM. Dentro do código, você trabalha com objetos já validados e não repete checagens.</p>
+<p>Por que <code>BaseModel</code> e não uma <code>dataclass</code> ou um <code>TypedDict</code>? Porque só o primeiro valida e gera schema. O projeto usa as três ferramentas, cada uma no seu lugar:</p>
+<table>
+<thead><tr><th>Ferramenta</th><th>Valida na execução?</th><th>Gera JSON Schema?</th><th>Uso no projeto</th></tr></thead>
+<tbody>
+<tr><td><code>BaseModel</code> (Pydantic)</td><td>Sim</td><td>Sim</td><td>Fronteiras: corpo da API e saída do LLM</td></tr>
+<tr><td><code>@dataclass</code></td><td>Não (só anota)</td><td>Não</td><td>Objetos internos já confiáveis, como o <code>ResultadoLLM</code></td></tr>
+<tr><td><code>TypedDict</code></td><td>Não</td><td>Não</td><td>Descrever dicionários que já existem (por exemplo, mensagens do SDK)</td></tr>
+</tbody>
+</table>
+<p>O critério é simples: dado que vem de fora (usuário, modelo, arquivo) passa por <code>BaseModel</code>; dado produzido pelo seu próprio código, depois de validado, pode circular como <code>dataclass</code>, que é mais leve e deixa claro que ali não há mais o que checar.</p>
+
+<h3>3. Saída estruturada: como o LLM devolve dados, não texto</h3>
+<p>Pedir "responda em JSON" no prompt funciona quase sempre, e é exatamente o "quase" que quebra pipelines. A <strong>saída estruturada</strong> resolve isso na API: você envia um JSON Schema e o modelo é obrigado a produzir uma saída que o respeita. No SDK Python, o caminho curto é <code>client.messages.parse(..., output_format=MeuModeloPydantic)</code>: o SDK converte o modelo Pydantic em schema, envia em <code>output_config</code> e, na volta, valida o JSON e entrega a instância em <code>resp.parsed_output</code>. No <code>llm.py</code>, isso é o parâmetro <code>formato</code>.</p>
+<p>Três cuidados que separam um exemplo de um sistema:</p>
+<ul>
+  <li><strong>Nem toda restrição é imposta na geração.</strong> O SDK transforma restrições que o schema estruturado não suporta (como <code>minLength</code>, <code>ge</code>, <code>le</code>) em texto na <code>description</code> e as aplica na <em>validação do Pydantic</em> depois. Por isso você valida de novo: o modelo é avisado da regra, mas não é impedido de violá-la.</li>
+  <li><strong>A saída pode não existir.</strong> Com <code>stop_reason == "refusal"</code> não há JSON útil; com <code>max_tokens</code> baixo o JSON chega truncado e o <code>parse</code> levanta <code>ValidationError</code>. O raciocínio do modelo também consome <code>max_tokens</code>, então dê folga.</li>
+  <li><strong>Estrutura não é verdade.</strong> Uma <code>ConsultaEstruturada</code> perfeitamente válida pode interpretar mal a pergunta (a data relativa errada, a métrica trocada). Validade de formato é só o primeiro filtro; qualidade se mede com evals (Dia 4).</li>
+</ul>
+<p>Veja o schema que o SDK envia para o nosso modelo (resumido; as <code>description</code> dos campos foram omitidas aqui):</p>
+<figure class="codigo"><pre><code class="language-json">{
+  "type": "object",
+  "title": "ConsultaEstruturada",
+  "properties": {
+    "metrica":  {"enum": ["receita", "pedidos", "ticket_medio", "clientes_ativos", "itens_vendidos"], "type": "string"},
+    "dimensao": {"enum": ["categoria", "marca", "pais", "canal", "mes", "dia", "nenhuma"], "type": "string"},
+    "periodo_inicio": {"anyOf": [{"type": "string", "format": "date"}, {"type": "null"}]},
+    "periodo_fim":    {"anyOf": [{"type": "string", "format": "date"}, {"type": "null"}]},
+    "filtros": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false,
+  "required": ["metrica", "dimensao", "periodo_inicio", "periodo_fim", "filtros"]
+}
+</code></pre></figure>
+<p>Repare em dois detalhes: todos os campos são <code>required</code> (o "opcional" é expresso como <code>null</code>) e <code>additionalProperties</code> é <code>false</code>. Em saída estruturada, o contrato é fechado.</p>
+
+<h3>4. async/await: quando importa</h3>
+<p>Uma chamada ao LLM leva segundos, quase todos de <em>espera</em> pela rede. Em código síncrono, a thread fica parada nesse tempo. <code>async/await</code> permite que um único processo atenda outras tarefas enquanto espera. Isso vale para trabalho <strong>I/O-bound</strong> (rede, disco, banco). Para trabalho <strong>CPU-bound</strong> (cálculo pesado), <code>async</code> não ajuda.</p>
+<p>O modelo mental: um laço de eventos executa corrotinas; cada <code>await</code> é um ponto onde a corrotina cede a vez. <code>asyncio.gather(*tarefas)</code> lança várias corrotinas de uma vez e espera todas. Seis chamadas de 1,5 s em sequência levam cerca de 9 s; em paralelo, cerca de 1,5 s (mais o custo de conexão). Duas regras práticas:</p>
+<ul>
+  <li><strong>Limite a concorrência.</strong> Paralelizar 500 chamadas de uma vez bate no limite de requisições por minuto do provedor (erro 429). Use <code>asyncio.Semaphore(n)</code>. O SDK já refaz tentativas em 429, mas isso não substitui controle de volume.</li>
+  <li><strong>Nunca bloqueie dentro de <code>async def</code>.</strong> Uma chamada síncrona (o <code>Anthropic()</code> comum, <code>time.sleep</code>, uma consulta bloqueante) dentro de uma rota <code>async def</code> trava o laço de eventos inteiro: nenhuma outra requisição é atendida até ela terminar. Com o cliente síncrono, use rota <code>def</code>. Com <code>async def</code>, use <code>AsyncAnthropic</code> e <code>await</code>.</li>
+</ul>
+<table>
+<thead><tr><th>Cenário</th><th>Cliente</th><th>Rota / script</th><th>Resultado</th></tr></thead>
+<tbody>
+<tr><td>Uma pergunta por requisição, volume baixo</td><td><code>Anthropic</code> (síncrono)</td><td>rota <code>def</code></td><td>Simples; o FastAPI usa um pool de threads</td></tr>
+<tr><td>Lote de dezenas de perguntas (evals)</td><td><code>AsyncAnthropic</code></td><td><code>asyncio.run</code> + <code>gather</code> + <code>Semaphore</code></td><td>Tempo próximo ao da chamada mais lenta</td></tr>
+<tr><td>Muitos usuários simultâneos esperando LLM</td><td><code>AsyncAnthropic</code></td><td>rota <code>async def</code></td><td>Milhares de esperas sem milhares de threads</td></tr>
+<tr><td><code>async def</code> com cliente síncrono</td><td><code>Anthropic</code></td><td>rota <code>async def</code></td><td><strong>Erro de projeto:</strong> trava o laço de eventos</td></tr>
+</tbody>
+</table>
+<p>Quando async realmente importa no projeto: processar lotes (50 perguntas de um eval, hoje; evals inteiros, no Dia 4), investigar várias hipóteses em paralelo (Dia 8). Para uma pergunta de cada vez, a versão síncrona é suficiente e mais simples de depurar.</p>
+<aside class="callout info"><strong class="callout-titulo">Retry: o SDK já faz</strong>
+<p>O cliente da Anthropic refaz automaticamente tentativas em erros transitórios (conexão, 429, 5xx), com backoff, padrão de 2 retries. <strong>Não escreva laço de retry próprio</strong>: ajuste <code>max_retries</code> e <code>timeout</code> ao criar o cliente (veja <code>get_client</code>). Erros 400 e 401 não são transitórios e não devem ser repetidos.</p></aside>
+
+<h3>5. FastAPI: rotas, validação, dependências e erros</h3>
+<p>O FastAPI liga rotas Python a HTTP e usa os type hints para fazer o trabalho pesado. Uma rota <code>@app.post("/interpretar")</code> que declara <code>corpo: PerguntaIn</code> recebe o JSON, valida com o Pydantic e, se o corpo for inválido, responde <strong>422</strong> antes de executar uma linha do seu código. <code>response_model</code> filtra e documenta a saída. A documentação interativa fica em <code>/docs</code>, de graça.</p>
+<p><strong>Injeção de dependências (<code>Depends</code>).</strong> Em vez de a rota chamar <code>interpretar_pergunta</code> diretamente, ela recebe a função como dependência (<code>Depends(get_interpretador)</code>). Em produção, <code>get_interpretador</code> devolve a função real; em teste, <code>app.dependency_overrides[get_interpretador] = lambda: fake</code> a troca sem tocar na rota. É o mesmo princípio de ter um schema de teste no warehouse apontando para dados sintéticos.</p>
+<p><strong>Servidor e processo.</strong> O FastAPI é uma aplicação ASGI; quem escuta a porta é o <code>uvicorn</code>. Em desenvolvimento, <code>--reload</code> reinicia o servidor a cada edição de arquivo. No contêiner, você <em>não</em> usa <code>--reload</code> (ele vigia arquivos e consome recursos à toa) e define o endereço (<code>--host 0.0.0.0</code>) e a porta. Para escalar, a prática comum em nuvem é rodar <strong>mais instâncias do contêiner</strong> em vez de mais processos por contêiner; o Dia 12 trata disso.</p>
+<p><strong>Tradução de falhas em status HTTP.</strong> Uma API que devolve 500 para tudo obriga o cliente a adivinhar. A regra de bolso: 4xx é culpa de quem chamou; 5xx é culpa nossa ou do provedor. Em todos os casos, <strong>a mensagem pública não vaza detalhes internos</strong> (chaves, rastros de pilha).</p>
+<table>
+<thead><tr><th>Situação</th><th>Status</th><th>Por quê</th></tr></thead>
+<tbody>
+<tr><td>Corpo inválido (pergunta curta demais, campo ausente)</td><td>422</td><td>Culpa de quem chamou; o Pydantic recusa antes da rota</td></tr>
+<tr><td>Modelo recusou a pergunta (<code>RecusaDoModelo</code>)</td><td>422</td><td>A entrada não pôde ser processada; não é falha de servidor</td></tr>
+<tr><td>Saída do modelo fora do esquema (<code>InterpretacaoInvalida</code>)</td><td>502</td><td>O componente externo (LLM) devolveu algo inutilizável</td></tr>
+<tr><td>Limite de taxa do provedor (<code>RateLimitError</code>)</td><td>503</td><td>Indisponibilidade temporária; o cliente pode tentar de novo</td></tr>
+<tr><td>Falha de autenticação no provedor (<code>AuthenticationError</code>)</td><td>500</td><td>Erro nosso de configuração; registrar, não expor</td></tr>
+<tr><td>Outros erros do provedor (<code>APIError</code>)</td><td>502</td><td>Falha ao falar com o upstream</td></tr>
+</tbody>
+</table>
+<p>No código, isso fica centralizado em <em>exception handlers</em> do FastAPI: a rota fica limpa (só o caminho feliz) e a política de erros mora num lugar só. O diagrama mostra o fluxo:</p>
+<pre class="diagrama">cliente ──JSON──► FastAPI ──valida (Pydantic)──► rota /interpretar
+                     │ 422 se inválido               │ Depends(get_interpretador)
+                     │                               ▼
+                     │                     interpretar_pergunta ──► llm.chamar_llm ──► API da Anthropic
+                     │                               │ ValidationError / refusal / APIError
+                     ◄──── exception handlers ◄──────┘  → 422 / 502 / 503 / 500
+                     └──► {consulta, meta} (200)</pre>
+
+<h3>6. Testar código que depende de um LLM</h3>
+<p>O LLM é lento, caro e não determinístico: três qualidades ruins para um teste unitário. A saída é separar o que se testa de cada jeito:</p>
+<table>
+<thead><tr><th>Camada de teste</th><th>O que verifica</th><th>Usa LLM real?</th><th>Quando roda</th></tr></thead>
+<tbody>
+<tr><td>Unitário (fakes)</td><td>Contrato, validação, tradução de erros, montagem da chamada</td><td>Não</td><td>A cada commit (segundos)</td></tr>
+<tr><td>Integração</td><td>Que a chamada real funciona de ponta a ponta</td><td>Sim, poucos casos</td><td>Manual ou noturno</td></tr>
+<tr><td>Eval (Dia 4)</td><td>Qualidade das respostas num conjunto de perguntas</td><td>Sim</td><td>Sob demanda e no CI com portão</td></tr>
+</tbody>
+</table>
+<p>Testes com fake <strong>não</strong> medem se o modelo é bom: medem se <em>o seu código</em> faz o certo com qualquer resposta do modelo, inclusive as ruins (recusa, saída truncada, erro de API). Os dois mecanismos de fake do dia: <code>dependency_overrides</code> para trocar a função inteira na API, e <code>monkeypatch</code> para trocar <code>get_client</code> e inspecionar o que seria enviado ao SDK. Um teste valioso é o que confere o que <em>não</em> vai na chamada (sem <code>temperature</code>, data fora do system prompt).</p>
+
+<h3>7. Docker para a aplicação</h3>
+<p>Uma <strong>imagem</strong> é um pacote imutável com o sistema de arquivos, o Python e as dependências; um <strong>contêiner</strong> é uma instância em execução dessa imagem. A imagem é construída em <strong>camadas</strong>, e cada instrução do Dockerfile gera uma camada que o Docker reaproveita do cache enquanto nada mudou. Daí a regra de ordem: o que muda pouco (dependências) vem antes do que muda muito (código). Copiar <code>pyproject.toml</code> e <code>uv.lock</code>, instalar, e só depois copiar <code>src/</code> faz com que editar o código não reinstale tudo.</p>
+<ul>
+  <li><strong><code>uv sync --locked --no-dev</code>:</strong> instala exatamente o que o <code>uv.lock</code> manda (build reprodutível) e deixa de fora pytest e afins.</li>
+  <li><strong><code>.dockerignore</code>:</strong> o que não deve entrar na imagem. O item mais importante é o <code>.env</code>: um segredo dentro de uma imagem vaza para quem receber a imagem.</li>
+  <li><strong>Porta por variável:</strong> plataformas como o Cloud Run injetam <code>PORT</code>; o padrão local é 8080. O servidor precisa escutar em <code>0.0.0.0</code>, não em <code>127.0.0.1</code>, senão a porta publicada não alcança o processo dentro do contêiner.</li>
+  <li><strong>Segredos em tempo de execução:</strong> <code>docker run --env-file .env</code>. Atenção: o <code>--env-file</code> do Docker trata aspas <em>literalmente</em> (ao contrário do python-dotenv), então não use aspas no <code>.env</code> se for usá-lo assim.</li>
+  <li><strong>Usuário sem privilégios:</strong> o processo não precisa ser root.</li>
+</ul>
+<p>Para um profissional de dados, a imagem é a "máquina do pipeline congelada": o mesmo artefato roda no seu notebook, no CI e na nuvem (Dia 12).</p>
+<p><strong>Configuração por ambiente.</strong> O princípio é o mesmo dos "doze fatores": o código é o mesmo em todo lugar e <strong>o que muda entre ambientes (chave, projeto, modelo, porta) vem de variáveis de ambiente</strong>. Por isso o <code>config.py</code> lê tudo de <code>os.environ</code> com padrões sensatos, e o <code>.env</code> é só uma comodidade local que o <code>python-dotenv</code> carrega. No contêiner não existe <code>.env</code>: as variáveis chegam por <code>--env-file</code> ou pela plataforma, e o mesmo código funciona sem alteração. Se a configuração crescer, o <code>pydantic-settings</code> aplica a validação do Pydantic às variáveis de ambiente (falhar na inicialização por uma variável ausente é melhor do que falhar na milésima requisição).</p>
+
+<h3>8. Streaming</h3>
+<p>Com <code>client.messages.stream(...)</code>, o texto chega em pedaços (<code>fluxo.text_stream</code>) à medida que é gerado, e <code>fluxo.get_final_message()</code> devolve o objeto completo com <code>usage</code>. Use quando um humano espera a resposta (chat); evite quando o resultado é consumido por código, pois não ganha nada. O ganho é de <strong>TTFT percebido</strong>, não de tempo total nem de custo. O script <code>dia02_streaming.py</code> (extra) mede os dois.</p>
+</section>
+
+<!-- ============ EXEMPLOS ============ -->
+<section class="secao" id="exemplos">
+<h2>Exemplos comentados</h2>
+
+<h3>Exemplo 1: <code>schemas.py</code>, o contrato de dados</h3>
+<figure class="codigo" data-arquivo="src/assistente/schemas.py"><pre><code class="language-python">"""Contratos de dados: o que entra na API, o que sai e o que o LLM deve devolver.
+
+Pydantic valida na FRONTEIRA do sistema (entrada HTTP e saída do LLM). Dentro do
+código, você trabalha com objetos já validados e tipados.
+"""
+from __future__ import annotations
+
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+Metrica = Literal["receita", "pedidos", "ticket_medio", "clientes_ativos", "itens_vendidos"]
+Dimensao = Literal["categoria", "marca", "pais", "canal", "mes", "dia", "nenhuma"]
+
+
+class ConsultaEstruturada(BaseModel):
+    """Pergunta de negócio traduzida para campos que o código sabe executar.
+
+    As `description` entram no JSON Schema enviado ao modelo: são instruções.
+    """
+
+    metrica: Metrica = Field(
+        description="Métrica pedida: receita (soma de vendas), pedidos (contagem de pedidos), "
+        "ticket_medio (receita por pedido), clientes_ativos (clientes distintos que compraram), "
+        "itens_vendidos (unidades vendidas)."
+    )
+    dimensao: Dimensao = Field(
+        description="Como agrupar o resultado. Use 'nenhuma' quando a pergunta pede um total único."
+    )
+    periodo_inicio: date | None = Field(
+        description="Data inicial inclusiva (AAAA-MM-DD), ou null se a pergunta não fixa período."
+    )
+    periodo_fim: date | None = Field(
+        description="Data final inclusiva (AAAA-MM-DD), ou null se a pergunta não fixa período."
+    )
+    filtros: list[str] = Field(
+        description="Condições extras em texto curto (ex.: 'pais = Brasil'). Lista vazia se não houver."
+    )
+
+    @field_validator("filtros")
+    @classmethod
+    def limpar_filtros(cls, valor: list[str]) -&gt; list[str]:
+        """Remove espaços e descarta filtros vazios."""
+        return [f.strip() for f in valor if f.strip()]
+
+    @model_validator(mode="after")
+    def periodo_coerente(self) -&gt; ConsultaEstruturada:
+        """Regra entre campos: o fim não pode ser anterior ao início."""
+        if self.periodo_inicio and self.periodo_fim and self.periodo_fim &lt; self.periodo_inicio:
+            raise ValueError("periodo_fim não pode ser anterior a periodo_inicio")
+        return self
+
+
+class PerguntaIn(BaseModel):
+    """Corpo do POST /interpretar (e, no Dia 3, do POST /perguntar)."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)  # remove espaços antes de validar
+
+    pergunta: str = Field(min_length=3, max_length=500)
+
+
+class MetaLLM(BaseModel):
+    """Metadados da chamada ao LLM devolvidos junto com a resposta."""
+
+    modelo: str
+    tokens_entrada: int
+    tokens_saida: int
+    custo_usd: float
+    latencia_s: float
+
+
+class InterpretarOut(BaseModel):
+    """Resposta do POST /interpretar."""
+
+    consulta: ConsultaEstruturada
+    meta: MetaLLM
+</code></pre></figure>
+<p>Teste a validação no terminal para ver os erros que o Pydantic produz (essa saída é real):</p>
+<figure class="codigo" data-arquivo="validacao_demo.py"><pre><code class="language-python">from assistente.schemas import ConsultaEstruturada
+
+# metrica fora da lista permitida
+try:
+    ConsultaEstruturada.model_validate(
+        {"metrica": "lucro", "dimensao": "dia", "periodo_inicio": None, "periodo_fim": None, "filtros": []}
+    )
+except Exception as erro:
+    print(erro)
+
+# regra entre campos: fim anterior ao início
+try:
+    ConsultaEstruturada.model_validate(
+        {"metrica": "receita", "dimensao": "dia", "periodo_inicio": "2026-02-01", "periodo_fim": "2026-01-01", "filtros": []}
+    )
+except Exception as erro:
+    print(erro)
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-text">1 validation error for ConsultaEstruturada
+metrica
+  Input should be 'receita', 'pedidos', 'ticket_medio', 'clientes_ativos' or 'itens_vendidos' [type=literal_error, input_value='lucro', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/literal_error
+1 validation error for ConsultaEstruturada
+  Value error, periodo_fim não pode ser anterior a periodo_inicio [type=value_error, input_value={'metrica': 'receita', 'd...6-01-01', 'filtros': []}, input_type=dict]
+</code></pre></figure>
+
+<h3>Exemplo 2: <code>interpretar.py</code>, texto livre para estrutura</h3>
+<figure class="codigo" data-arquivo="src/assistente/interpretar.py"><pre><code class="language-python">"""Interpretação de perguntas: texto livre -&gt; ConsultaEstruturada (saída estruturada)."""
+from __future__ import annotations
+
+import asyncio
+from datetime import date
+
+import anthropic
+from pydantic import ValidationError
+
+from assistente.config import MODELO_PEQUENO
+from assistente.llm import RecusaDoModelo, ResultadoLLM, chamar_llm
+from assistente.schemas import ConsultaEstruturada
+
+# O system prompt é ESTÁTICO de propósito: nada de data ou dado do usuário aqui.
+# Conteúdo que muda a cada chamada vai na mensagem do usuário (veja montar_mensagem).
+# Isso mantém o início do prompt idêntico entre chamadas, o que habilita prompt caching.
+SYSTEM_INTERPRETAR = """\
+Você traduz perguntas de negócio sobre um e-commerce em uma consulta estruturada.
+
+Regras:
+- Escolha UMA métrica e UMA dimensão entre as opções do esquema.
+- Converta períodos relativos ("mês passado", "último trimestre", "ontem") em datas
+  absolutas, usando a "Data de hoje" informada na mensagem. Trimestres são de calendário.
+- periodo_inicio e periodo_fim são inclusivos. Se a pergunta não fixa período, use null nos dois.
+- Use dimensao "nenhuma" quando a pergunta pede um total único.
+- Condições extras (país, marca, status...) vão em filtros, em texto curto. Sem condições, lista vazia.
+- Não responda à pergunta: apenas estruture-a.
+"""
+
+
+class InterpretacaoInvalida(Exception):
+    """O modelo não devolveu uma consulta utilizável (saída truncada, fora do esquema ou vazia)."""
+
+
+def montar_mensagem(pergunta: str, hoje: date) -&gt; str:
+    """Mensagem do usuário: a parte que MUDA a cada chamada (data e pergunta)."""
+    return f"Data de hoje: {hoje.isoformat()}\n\nPergunta: {pergunta}"
+
+
+def interpretar_pergunta(
+    pergunta: str,
+    *,
+    modelo: str = MODELO_PEQUENO,
+    hoje: date | None = None,
+) -&gt; tuple[ConsultaEstruturada, ResultadoLLM]:
+    """Interpreta a pergunta e devolve (consulta validada, resultado da chamada).
+
+    `hoje` existe para tornar o comportamento testável; em produção fica None.
+    Custa uma chamada ao modelo pequeno (frações de centavo).
+    """
+    hoje = hoje or date.today()
+    try:
+        resultado = chamar_llm(
+            montar_mensagem(pergunta, hoje),
+            modelo=modelo,
+            system=SYSTEM_INTERPRETAR,
+            max_tokens=1500,  # folga para o raciocínio do modelo + o JSON de saída
+            effort="low",  # extração simples: pouco raciocínio basta
+            formato=ConsultaEstruturada,
+        )
+    except ValidationError as erro:
+        # O SDK valida o JSON com Pydantic: saída truncada (max_tokens) ou regra violada cai aqui.
+        raise InterpretacaoInvalida(f"Saída fora do esquema: {erro.error_count()} erro(s).") from erro
+
+    if resultado.parsed is None:
+        raise InterpretacaoInvalida(f"Sem saída estruturada (stop_reason={resultado.stop_reason}).")
+    return resultado.parsed, resultado
+
+
+# ---------------------------------------------------------------------------------------
+# Versão assíncrona: vale a pena quando você tem MUITAS chamadas independentes (I/O-bound),
+# por exemplo interpretar 50 perguntas de uma vez. Para uma pergunta só, a versão síncrona basta.
+# ---------------------------------------------------------------------------------------
+
+
+async def interpretar_pergunta_async(
+    cliente: anthropic.AsyncAnthropic,
+    pergunta: str,
+    *,
+    modelo: str = MODELO_PEQUENO,
+    hoje: date | None = None,
+) -&gt; ConsultaEstruturada:
+    """Mesma lógica de `interpretar_pergunta`, mas sem bloquear o laço de eventos."""
+    hoje = hoje or date.today()
+    try:
+        resp = await cliente.messages.parse(
+            model=modelo,
+            max_tokens=1500,
+            system=SYSTEM_INTERPRETAR,
+            messages=[{"role": "user", "content": montar_mensagem(pergunta, hoje)}],
+            output_config={"effort": "low"},
+            output_format=ConsultaEstruturada,
+        )
+    except ValidationError as erro:
+        raise InterpretacaoInvalida(f"Saída fora do esquema: {erro.error_count()} erro(s).") from erro
+    if resp.stop_reason == "refusal":
+        raise RecusaDoModelo(f"O modelo {modelo} recusou a solicitação.")
+    if resp.parsed_output is None:
+        raise InterpretacaoInvalida(f"Sem saída estruturada (stop_reason={resp.stop_reason}).")
+    return resp.parsed_output
+
+
+async def interpretar_varias(
+    cliente: anthropic.AsyncAnthropic,
+    perguntas: list[str],
+    *,
+    simultaneas: int = 5,
+    modelo: str = MODELO_PEQUENO,
+) -&gt; list[ConsultaEstruturada | Exception]:
+    """Interpreta várias perguntas em paralelo, no máximo `simultaneas` ao mesmo tempo.
+
+    O Semaphore protege contra estourar o limite de requisições por minuto do provedor.
+    `return_exceptions=True` faz uma falha virar um item da lista, em vez de derrubar o lote.
+    """
+    limite = asyncio.Semaphore(simultaneas)
+
+    async def uma(pergunta: str) -&gt; ConsultaEstruturada:
+        async with limite:
+            return await interpretar_pergunta_async(cliente, pergunta, modelo=modelo)
+
+    return await asyncio.gather(*(uma(p) for p in perguntas), return_exceptions=True)
+</code></pre></figure>
+<p>Pontos de projeto: (1) o <strong>system prompt é estático</strong> e a data de hoje vai na mensagem do usuário, o que mantém o prefixo idêntico entre chamadas (condição para prompt caching) e impede que um timestamp invalide qualquer cache; (2) <code>effort="low"</code>, porque extrair campos de uma frase não exige muito raciocínio; (3) o <code>ValidationError</code> do SDK vira uma exceção do domínio, <code>InterpretacaoInvalida</code>; (4) a versão assíncrona existe para lotes e usa o mesmo prompt.</p>
+<aside class="callout custo"><strong class="callout-titulo">Custo</strong>
+<p>Cada interpretação é uma chamada ao modelo pequeno, com poucas centenas de tokens: frações de centavo. Ainda assim, o endpoint <code>/interpretar</code> gasta a cada chamada; nunca o exponha publicamente sem autenticação e limite (Dia 12).</p></aside>
+
+<h3>Exemplo 3: <code>api.py</code>, rotas e política de erros</h3>
+<figure class="codigo" data-arquivo="src/assistente/api.py"><pre><code class="language-python">"""API HTTP do assistente (FastAPI). Dia 2: /saude e /interpretar."""
+from __future__ import annotations
+
+import logging
+from typing import Annotated, Callable
+
+import anthropic
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from assistente.interpretar import InterpretacaoInvalida, interpretar_pergunta
+from assistente.llm import RecusaDoModelo, ResultadoLLM
+from assistente.schemas import ConsultaEstruturada, InterpretarOut, MetaLLM, PerguntaIn
+
+log = logging.getLogger("assistente.api")
+
+app = FastAPI(title="Assistente Analítico com IA", version="0.2.0")
+
+# Tipo da função que interpreta perguntas: a API depende dele, não da implementação.
+Interpretador = Callable[[str], tuple[ConsultaEstruturada, ResultadoLLM]]
+
+
+def get_interpretador() -&gt; Interpretador:
+    """Dependência injetada nas rotas. Os testes a substituem por um fake (sem rede)."""
+    return interpretar_pergunta
+
+
+def meta_de(resultado: ResultadoLLM) -&gt; MetaLLM:
+    """Converte o resultado interno da chamada no formato público de metadados."""
+    return MetaLLM(
+        modelo=resultado.modelo,
+        tokens_entrada=resultado.tokens_entrada,
+        tokens_saida=resultado.tokens_saida,
+        custo_usd=resultado.custo_usd,
+        latencia_s=resultado.latencia_s,
+    )
+
+
+# --- Tradução de falhas internas em respostas HTTP ---------------------------------------
+# Regra de bolso: 4xx = culpa de quem chamou; 5xx = culpa nossa ou do provedor.
+# Em todos os casos, a mensagem pública NÃO carrega detalhes internos (chaves, stack traces).
+
+
+def _erro(status: int, mensagem: str) -&gt; JSONResponse:
+    return JSONResponse(status_code=status, content={"detail": mensagem})
+
+
+@app.exception_handler(RecusaDoModelo)
+async def tratar_recusa(request: Request, erro: RecusaDoModelo) -&gt; JSONResponse:
+    return _erro(422, "O modelo recusou processar esta pergunta.")
+
+
+@app.exception_handler(InterpretacaoInvalida)
+async def tratar_interpretacao_invalida(request: Request, erro: InterpretacaoInvalida) -&gt; JSONResponse:
+    log.warning("Interpretação inválida: %s", erro)
+    return _erro(502, "Não foi possível interpretar a pergunta.")
+
+
+@app.exception_handler(anthropic.RateLimitError)
+async def tratar_limite_de_taxa(request: Request, erro: anthropic.RateLimitError) -&gt; JSONResponse:
+    return _erro(503, "Provedor de LLM sobrecarregado. Tente de novo em instantes.")
+
+
+@app.exception_handler(anthropic.AuthenticationError)
+async def tratar_autenticacao(request: Request, erro: anthropic.AuthenticationError) -&gt; JSONResponse:
+    # Erro NOSSO (chave ausente ou inválida): registre, mas não exponha ao cliente.
+    log.error("Falha de autenticação no provedor de LLM")
+    return _erro(500, "Erro interno de configuração.")
+
+
+@app.exception_handler(anthropic.APIError)
+async def tratar_erro_do_provedor(request: Request, erro: anthropic.APIError) -&gt; JSONResponse:
+    log.error("Erro do provedor de LLM: %s", type(erro).__name__)
+    return _erro(502, "Falha ao falar com o provedor de LLM.")
+
+
+# --- Rotas ---------------------------------------------------------------------------------
+
+
+@app.get("/saude")
+def saude() -&gt; dict[str, str]:
+    """Verificação de vida: não chama LLM, não gasta nada."""
+    return {"status": "ok"}
+
+
+# Rota síncrona (def, não async def): o cliente do SDK é bloqueante e o FastAPI roda
+# funções síncronas num pool de threads. `async def` + chamada bloqueante travaria o servidor.
+@app.post("/interpretar", response_model=InterpretarOut)
+def interpretar(
+    corpo: PerguntaIn,
+    interpretador: Annotated[Interpretador, Depends(get_interpretador)],
+) -&gt; InterpretarOut:
+    """Traduz uma pergunta em linguagem natural para uma consulta estruturada."""
+    consulta, resultado = interpretador(corpo.pergunta)
+    return InterpretarOut(consulta=consulta, meta=meta_de(resultado))
+</code></pre></figure>
+<p>Observe o que a rota <em>não</em> tem: nenhum <code>try/except</code>. Os <em>exception handlers</em> traduzem cada falha, e a mensagem pública é genérica. As rotas são <code>def</code> porque o cliente do SDK é síncrono.</p>
+<p>Um exemplo de chamada e do formato da resposta (os valores variam: o texto abaixo mostra a forma, com números ilustrativos):</p>
+<figure class="codigo"><pre><code class="language-json">{
+  "consulta": {
+    "metrica": "receita",
+    "dimensao": "categoria",
+    "periodo_inicio": "2026-07-01",
+    "periodo_fim": "2026-09-30",
+    "filtros": []
+  },
+  "meta": {"modelo": "claude-haiku-5-5", "tokens_entrada": 410, "tokens_saida": 95, "custo_usd": 0.0000885, "latencia_s": 1.2}
+}
+</code></pre></figure>
+
+<h3>Exemplo 4: testes com LLM falso</h3>
+<figure class="codigo" data-arquivo="tests/test_api.py"><pre><code class="language-python">"""Testes da API SEM rede e SEM gastar um centavo: o LLM é trocado por um fake."""
+from datetime import date
+from types import SimpleNamespace
+
+import anthropic
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from assistente import llm
+from assistente.api import app, get_interpretador
+from assistente.interpretar import InterpretacaoInvalida, interpretar_pergunta
+from assistente.llm import RecusaDoModelo, ResultadoLLM
+from assistente.schemas import ConsultaEstruturada
+
+CONSULTA = ConsultaEstruturada(
+    metrica="receita",
+    dimensao="categoria",
+    periodo_inicio=date(2026, 7, 1),
+    periodo_fim=date(2026, 9, 30),
+    filtros=[],
+)
+
+
+def resultado_falso() -&gt; ResultadoLLM:
+    return ResultadoLLM(
+        texto="{}", modelo="claude-haiku-5-5", tokens_entrada=120, tokens_saida=40,
+        tokens_cache_leitura=0, tokens_cache_escrita=0, latencia_s=0.4,
+        custo_usd=0.00003, stop_reason="end_turn",
+    )
+
+
+@pytest.fixture
+def cliente():
+    """TestClient com limpeza dos overrides, para um teste não vazar para o outro."""
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+def usar_interpretador(funcao):
+    app.dependency_overrides[get_interpretador] = lambda: funcao
+
+
+# ---------- rotas ----------
+
+def test_saude(cliente):
+    resposta = cliente.get("/saude")
+    assert resposta.status_code == 200
+    assert resposta.json() == {"status": "ok"}
+
+
+def test_interpretar_devolve_consulta_e_meta(cliente):
+    chamadas = []
+
+    def fake(pergunta: str):
+        chamadas.append(pergunta)
+        return CONSULTA, resultado_falso()
+
+    usar_interpretador(fake)
+    resposta = cliente.post("/interpretar", json={"pergunta": "  Receita por categoria no 3º tri  "})
+    assert resposta.status_code == 200
+    corpo = resposta.json()
+    assert corpo["consulta"]["metrica"] == "receita"
+    assert corpo["consulta"]["periodo_inicio"] == "2026-07-01"
+    assert corpo["meta"]["tokens_entrada"] == 120
+    assert chamadas == ["Receita por categoria no 3º tri"]  # espaços removidos pelo Pydantic
+
+
+@pytest.mark.parametrize("corpo", [{}, {"pergunta": "oi"}, {"pergunta": "   "}, {"pergunta": "x" * 501}])
+def test_entrada_invalida_vira_422_sem_chamar_o_llm(cliente, corpo):
+    def nao_deve_ser_chamado(pergunta: str):
+        raise AssertionError("o LLM não pode ser chamado com entrada inválida")
+
+    usar_interpretador(nao_deve_ser_chamado)
+    assert cliente.post("/interpretar", json=corpo).status_code == 422
+
+
+def _erro_http(status: int, tipo):
+    resposta = httpx.Response(status, request=httpx.Request("POST", "https://api.exemplo.test"))
+    return tipo("falha simulada", response=resposta, body=None)
+
+
+@pytest.mark.parametrize(
+    ("erro", "status_esperado"),
+    [
+        (RecusaDoModelo("recusou"), 422),
+        (InterpretacaoInvalida("saída ruim"), 502),
+        (_erro_http(429, anthropic.RateLimitError), 503),
+        (_erro_http(401, anthropic.AuthenticationError), 500),
+        (_erro_http(500, anthropic.InternalServerError), 502),
+    ],
+)
+def test_falhas_do_llm_viram_status_http_corretos(cliente, erro, status_esperado):
+    def falha(pergunta: str):
+        raise erro
+
+    usar_interpretador(falha)
+    resposta = cliente.post("/interpretar", json={"pergunta": "Receita total"})
+    assert resposta.status_code == status_esperado
+    assert "falha simulada" not in resposta.text  # detalhes internos não vazam
+
+
+# ---------- schema ----------
+
+def test_periodo_invertido_e_rejeitado():
+    with pytest.raises(ValidationError):
+        ConsultaEstruturada(
+            metrica="pedidos", dimensao="dia",
+            periodo_inicio=date(2026, 2, 1), periodo_fim=date(2026, 1, 1), filtros=[],
+        )
+
+
+def test_metrica_fora_da_lista_e_rejeitada():
+    with pytest.raises(ValidationError):
+        ConsultaEstruturada.model_validate(
+            {"metrica": "lucro", "dimensao": "dia", "periodo_inicio": None,
+             "periodo_fim": None, "filtros": []}
+        )
+
+
+def test_filtros_vazios_sao_descartados():
+    c = ConsultaEstruturada(
+        metrica="pedidos", dimensao="nenhuma", periodo_inicio=None, periodo_fim=None,
+        filtros=["  pais = Brasil ", "   "],
+    )
+    assert c.filtros == ["pais = Brasil"]
+
+
+# ---------- interpretar_pergunta com cliente falso (testa a montagem da chamada) ----------
+
+class ClienteFalso:
+    def __init__(self, resposta):
+        self.chamadas = []
+        self._resposta = resposta
+        self.messages = SimpleNamespace(parse=self._parse)
+
+    def _parse(self, **kwargs):
+        self.chamadas.append(kwargs)
+        return self._resposta
+
+
+def test_interpretar_pergunta_monta_a_chamada_corretamente(monkeypatch):
+    resposta = SimpleNamespace(
+        content=[SimpleNamespace(type="text", text=CONSULTA.model_dump_json())],
+        usage=SimpleNamespace(input_tokens=90, output_tokens=30,
+                              cache_read_input_tokens=0, cache_creation_input_tokens=0),
+        stop_reason="end_turn",
+        parsed_output=CONSULTA,
+    )
+    falso = ClienteFalso(resposta)
+    monkeypatch.setattr(llm, "get_client", lambda: falso)
+
+    consulta, resultado = interpretar_pergunta("Receita por categoria no 3º trimestre", hoje=date(2026, 12, 8))
+
+    enviado = falso.chamadas[0]
+    assert enviado["output_format"] is ConsultaEstruturada
+    assert "2026-12-08" in enviado["messages"][0]["content"]   # a data vai na mensagem...
+    assert "2026-12-08" not in enviado["system"]               # ...e NUNCA no system prompt
+    assert "temperature" not in enviado
+    assert consulta == CONSULTA
+    assert resultado.tokens_entrada == 90
+
+
+def test_saida_sem_parsed_vira_interpretacao_invalida(monkeypatch):
+    vazia = SimpleNamespace(
+        content=[], stop_reason="max_tokens", parsed_output=None,
+        usage=SimpleNamespace(input_tokens=90, output_tokens=1500,
+                              cache_read_input_tokens=0, cache_creation_input_tokens=0),
+    )
+    monkeypatch.setattr(llm, "get_client", lambda: ClienteFalso(vazia))
+    with pytest.raises(InterpretacaoInvalida):
+        interpretar_pergunta("Receita total")
+</code></pre></figure>
+<p>Veja como o teste de erros é parametrizado: cada exceção do LLM tem seu status esperado, e uma linha confere que o texto interno ("falha simulada") <strong>não vaza</strong> na resposta. O teste <code>test_interpretar_pergunta_monta_a_chamada_corretamente</code> garante duas decisões de arquitetura: a data fora do system prompt e nenhum <code>temperature</code> na chamada.</p>
+<figure class="codigo"><pre><code class="language-text">$ uv run pytest -q
+..........................                                               [100%]
+26 passed
+</code></pre></figure>
+
+<h3>Exemplo 5: Dockerfile, .dockerignore e compose</h3>
+<figure class="codigo" data-arquivo="Dockerfile"><pre><code class="language-dockerfile"># syntax=docker/dockerfile:1
+FROM python:3.12-slim
+
+# O uv vem de uma imagem oficial da Astral (só os binários). Fixe a MESMA versão do seu
+# `uv --version` e confirme que a tag existe em https://docs.astral.sh/uv/guides/integration/docker/
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /bin/
+
+ENV PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    PATH="/app/.venv/bin:$PATH"
+
+WORKDIR /app
+
+# 1) Dependências primeiro. Esta camada só é refeita quando pyproject.toml ou uv.lock mudam.
+#    --locked: falha se o uv.lock estiver fora de sincronia (build reprodutível).
+#    --no-dev: testes e ferramentas de desenvolvimento ficam fora da imagem.
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --locked --no-install-project --no-dev
+
+# 2) Código depois. Muda o tempo todo, mas não invalida a camada de dependências.
+COPY src ./src
+RUN uv sync --locked --no-dev
+
+# Cloud Run injeta a variável PORT; localmente o padrão é 8080.
+ENV PORT=8080
+EXPOSE 8080
+
+# O processo não precisa de root.
+RUN useradd --create-home appuser
+USER appuser
+
+# Forma "sh -c" para expandir ${PORT}. O "exec" faz o uvicorn virar o PID 1 e receber o SIGTERM.
+CMD ["sh", "-c", "exec uvicorn assistente.api:app --host 0.0.0.0 --port ${PORT}"]
+</code></pre></figure>
+<figure class="codigo" data-arquivo=".dockerignore"><pre><code class="language-text"># Segredos: NUNCA entram na imagem (use --env-file ou o gerenciador de segredos)
+.env
+.env.*
+!.env.example
+*.pem
+credenciais*.json
+service-account*.json
+
+# Ambiente e lixo local
+.venv
+__pycache__
+*.py[oc]
+.pytest_cache
+.ruff_cache
+.git
+.gitignore
+.vscode
+
+# Não são necessários para rodar a API
+tests
+scripts
+evals
+logs
+data
+Dockerfile
+.dockerignore
+docker-compose.yml
+</code></pre></figure>
+<figure class="codigo" data-arquivo="docker-compose.yml"><pre><code class="language-yaml"># Opcional: `docker compose up --build` faz o mesmo que build + run, com um comando.
+services:
+  api:
+    build: .
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+</code></pre></figure>
+<p>O compose é opcional: <code>docker compose up --build</code> faz o build e o run com um comando só. Ele lê o <code>.env</code> via <code>env_file</code>.</p>
+
+<h3>Exemplo 6: async e streaming (extra)</h3>
+<figure class="codigo" data-arquivo="scripts/dia02_async.py"><pre><code class="language-python">"""Dia 2: async/await na prática. 6 perguntas em sequência vs em paralelo.
+
+Custa frações de centavo (12 chamadas ao modelo pequeno).
+Rode com:  uv run python scripts/dia02_async.py
+"""
+import asyncio
+import time
+
+import anthropic
+
+from assistente.interpretar import interpretar_pergunta_async, interpretar_varias
+
+PERGUNTAS = [
+    "Qual foi a receita por categoria no último trimestre?",
+    "Quantos pedidos tivemos ontem?",
+    "Qual o ticket médio por país neste ano?",
+    "Quantos clientes ativos compraram em novembro?",
+    "Quais marcas venderam mais itens na última semana?",
+    "Qual a receita mensal de 2026 no Brasil?",
+]
+
+
+async def main() -&gt; None:
+    async with anthropic.AsyncAnthropic(max_retries=2, timeout=60.0) as cliente:
+        inicio = time.perf_counter()
+        for pergunta in PERGUNTAS:  # uma por vez: o tempo SOMA
+            await interpretar_pergunta_async(cliente, pergunta)
+        sequencial = time.perf_counter() - inicio
+
+        inicio = time.perf_counter()
+        resultados = await interpretar_varias(cliente, PERGUNTAS, simultaneas=6)  # o tempo é o da MAIS LENTA
+        paralelo = time.perf_counter() - inicio
+
+    falhas = [r for r in resultados if isinstance(r, Exception)]
+    print(f"Sequencial: {sequencial:.1f} s | Paralelo: {paralelo:.1f} s | falhas: {len(falhas)}")
+    for pergunta, resultado in zip(PERGUNTAS, resultados):
+        print(f"- {pergunta}\n    {resultado}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+</code></pre></figure>
+<p>O script imprime uma linha no formato <code>Sequencial: X s | Paralelo: Y s | falhas: N</code>. Os tempos dependem da sua rede e do modelo; o que deve se repetir é a proporção: o paralelo leva o tempo da chamada <em>mais lenta</em>, não a soma.</p>
+<figure class="codigo" data-arquivo="scripts/dia02_streaming.py"><pre><code class="language-python">"""Dia 2 (extra): streaming. O texto aparece à medida que é gerado.
+
+Custa frações de centavo. Rode com:  uv run python scripts/dia02_streaming.py
+"""
+import time
+
+from assistente.config import MODELO_PEQUENO
+from assistente.llm import custo_usd, get_client
+
+PEDIDO = "Explique em um parágrafo a diferença entre receita bruta e receita líquida num e-commerce."
+
+
+def main() -&gt; None:
+    inicio = time.perf_counter()
+    primeiro_pedaco = None
+    with get_client().messages.stream(
+        model=MODELO_PEQUENO,
+        max_tokens=1000,
+        messages=[{"role": "user", "content": PEDIDO}],
+    ) as fluxo:
+        for pedaco in fluxo.text_stream:
+            if primeiro_pedaco is None:
+                primeiro_pedaco = time.perf_counter() - inicio  # TTFT: tempo até o primeiro texto
+            print(pedaco, end="", flush=True)
+        final = fluxo.get_final_message()  # objeto completo, com usage e stop_reason
+
+    total = time.perf_counter() - inicio
+    uso = final.usage
+    custo = custo_usd(MODELO_PEQUENO, uso.input_tokens, uso.output_tokens)
+    print(f"\n\nTTFT: {primeiro_pedaco:.2f} s | total: {total:.2f} s | "
+          f"tokens {uso.input_tokens}+{uso.output_tokens} | custo US$ {custo:.5f}")
+
+
+if __name__ == "__main__":
+    main()
+</code></pre></figure>
+</section>
+
+<!-- ============ PRÁTICA ============ -->
+<section class="secao" id="pratica">
+<h2>Prática guiada</h2>
+<p>Siga na ordem, na raiz do projeto, no PowerShell. Marque cada passo quando o resultado esperado aparecer.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t1" data-progress> <strong>Passo 1: dependências do dia.</strong> Resultado esperado: o <code>uv</code> lista os pacotes instalados; o segundo comando imprime as versões do FastAPI e do Pydantic.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv add fastapi uvicorn
+uv add --dev httpx
+uv run python -c "import fastapi, pydantic; print(fastapi.__version__, pydantic.__version__)"
+</code></pre></figure>
+<p>O <code>httpx</code> é dependência de <em>desenvolvimento</em>: o <code>TestClient</code> do FastAPI precisa dele nos testes, e ele não deve ir para a imagem de produção.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t2" data-progress> <strong>Passo 2: crie <code>src/assistente/schemas.py</code></strong> (Exemplo 1). Resultado esperado: o comando abaixo imprime a lista de campos obrigatórios (<code>metrica</code>, <code>dimensao</code>, <code>periodo_inicio</code>, <code>periodo_fim</code>, <code>filtros</code>).</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -c "from assistente.schemas import ConsultaEstruturada; print(ConsultaEstruturada.model_json_schema()['required'])"
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t3" data-progress> <strong>Passo 3: provoque os erros de validação.</strong> Rode o <code>validacao_demo.py</code> do Exemplo 1 (salve na raiz e rode com <code>uv run python validacao_demo.py</code>; depois apague-o). Resultado esperado: as duas mensagens de erro mostradas acima.</label></li>
+  <li><label><input type="checkbox" id="d02-t4" data-progress> <strong>Passo 4: crie <code>src/assistente/interpretar.py</code> e faça uma chamada real</strong> (frações de centavo). Resultado esperado: uma <code>ConsultaEstruturada</code> com datas absolutas coerentes com a data de hoje e o custo na casa de centésimos de milésimo de dólar.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -c "from assistente.interpretar import interpretar_pergunta; c, r = interpretar_pergunta('Qual foi a receita por categoria no ultimo trimestre?'); print(c); print(r.modelo, r.tokens_entrada, r.tokens_saida, f'USD {r.custo_usd:.6f}')"
+</code></pre></figure>
+<p>Confira a data: "último trimestre" deve virar um trimestre de calendário já fechado em relação a hoje. Se vier errado, você acabou de ver por que os evals existem.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t5" data-progress> <strong>Passo 5: crie <code>src/assistente/api.py</code> e suba o servidor.</strong> Resultado esperado: <code>Uvicorn running on http://127.0.0.1:8000</code>; abrir <code>http://127.0.0.1:8000/saude</code> mostra <code>{"status":"ok"}</code> e <code>/docs</code> abre a documentação interativa.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run uvicorn assistente.api:app --reload
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t6" data-progress> <strong>Passo 6: chame <code>/interpretar</code></strong> em outro terminal. Resultado esperado: JSON com <code>consulta</code> e <code>meta</code> (custo e latência). Os bytes UTF-8 evitam problemas de acento no Windows PowerShell.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">$corpo = @{ pergunta = "Quantos pedidos tivemos ontem, por pais?" } | ConvertTo-Json
+Invoke-RestMethod -Uri http://127.0.0.1:8000/interpretar -Method Post -ContentType "application/json" -Body ([System.Text.Encoding]::UTF8.GetBytes($corpo))
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t7" data-progress> <strong>Passo 7: provoque o 422.</strong> Envie uma pergunta de duas letras. Resultado esperado: erro 422 com <code>string_too_short</code>, e <strong>nenhuma</strong> chamada ao LLM (confirme que nenhum custo apareceu).</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">$curto = @{ pergunta = "oi" } | ConvertTo-Json
+try { Invoke-RestMethod -Uri http://127.0.0.1:8000/interpretar -Method Post -ContentType "application/json" -Body $curto } catch { $_.ErrorDetails.Message }
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t8" data-progress> <strong>Passo 8: crie <code>tests/test_api.py</code></strong> (Exemplo 4) e rode a suíte. Resultado esperado: <code>26 passed</code> (10 do Dia 1 mais 16 de hoje), sem rede.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run pytest -q
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t9" data-progress> <strong>Passo 9: mutação.</strong> Em <code>api.py</code>, troque temporariamente o status do <code>RecusaDoModelo</code> de 422 para 400 e rode os testes. Resultado esperado: o teste parametrizado falha apontando o caso. Desfaça a mudança.</label></li>
+  <li><label><input type="checkbox" id="d02-t10" data-progress> <strong>Passo 10: crie <code>Dockerfile</code>, <code>.dockerignore</code> e confira o <code>uv.lock</code>.</strong> O <code>uv.lock</code> precisa estar commitado e em dia (<code>uv lock</code> atualiza). Confirme a versão do seu uv com <code>uv --version</code> e ajuste a tag da imagem do uv no Dockerfile.</label></li>
+</ul>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t11" data-progress> <strong>Passo 11: construa a imagem.</strong> Resultado esperado: <code>docker images</code> lista <code>assistente-api</code>. Na segunda execução, depois de editar só um arquivo de <code>src/</code>, o passo das dependências aparece como <code>CACHED</code>.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">docker build -t assistente-api .
+docker images assistente-api
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t12" data-progress> <strong>Passo 12: rode o contêiner com o <code>.env</code> e teste.</strong> Pare o uvicorn local antes (mesma porta, se usou 8080). Resultado esperado: <code>/saude</code> responde e <code>/interpretar</code> devolve a consulta.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">docker run --rm --env-file .env -p 8080:8080 assistente-api
+# em outro terminal:
+Invoke-RestMethod http://localhost:8080/saude
+$corpo = @{ pergunta = "Receita por marca em outubro" } | ConvertTo-Json
+Invoke-RestMethod -Uri http://localhost:8080/interpretar -Method Post -ContentType "application/json" -Body ([System.Text.Encoding]::UTF8.GetBytes($corpo))
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t13" data-progress> <strong>Passo 13: confirme que o segredo não está na imagem.</strong> Resultado esperado: a listagem de <code>/app</code> <strong>não</strong> tem <code>.env</code>. Se tiver, o <code>.dockerignore</code> está errado: refaça o build.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">docker run --rm assistente-api ls -a /app
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-t14" data-progress> <strong>Passo 14 (extra): rode o script assíncrono</strong> (<code>scripts/dia02_async.py</code>, 12 chamadas ao modelo pequeno) e anote a proporção sequencial/paralelo.</label></li>
+  <li><label><input type="checkbox" id="d02-t15" data-progress> <strong>Passo 15: commit do dia</strong> (incluindo <code>uv.lock</code>). Resultado esperado: <code>git status</code> limpo e sem <code>.env</code>.</label></li>
+</ul>
+</section>
+
+<!-- ============ EXERCÍCIOS ============ -->
+<section class="secao" id="exercicios">
+<h2>Exercícios</h2>
+
+<h3>Quiz</h3>
+
+<div class="quiz" id="d02-q1">
+  <p class="pergunta">Uma função declara <code>def f(x: int)</code>. Você chama <code>f("abc")</code>. O que acontece em Python puro, sem Pydantic?</p>
+  <button class="opcao" type="button">Um <code>TypeError</code> imediato na chamada.</button>
+  <button class="opcao" type="button">O Python converte "abc" para int automaticamente.</button>
+  <button class="opcao" type="button" data-correta>Nada é verificado na chamada; o erro só aparece se o corpo da função usar <code>x</code> como número.</button>
+  <button class="opcao" type="button">Um <code>ValueError</code> na definição da função.</button>
+  <div class="explicacao">Type hints não são impostos pelo interpretador. Quem os impõe em tempo de execução são bibliotecas como Pydantic e FastAPI, e ferramentas de checagem estática como mypy e pyright antes de rodar.</div>
+</div>
+
+<div class="quiz" id="d02-q2">
+  <p class="pergunta">Por que a rota <code>/interpretar</code> é declarada com <code>def</code> e não com <code>async def</code>?</p>
+  <button class="opcao" type="button" data-correta>O cliente do SDK é síncrono (bloqueante): em <code>def</code> o FastAPI roda a rota num pool de threads e continua atendendo outras requisições; <code>async def</code> com chamada bloqueante travaria o laço de eventos.</button>
+  <button class="opcao" type="button">Rotas <code>async def</code> não aceitam Pydantic.</button>
+  <button class="opcao" type="button">Porque <code>def</code> é mais rápido que <code>async def</code> em qualquer caso.</button>
+  <button class="opcao" type="button">O FastAPI só aceita <code>async def</code> para rotas POST.</button>
+  <div class="explicacao">O problema não é <code>async</code> em si: é bloquear dentro dele. Com o cliente síncrono, use <code>def</code>. Com <code>AsyncAnthropic</code>, use <code>async def</code> e <code>await</code>.</div>
+</div>
+
+<div class="quiz" id="d02-q3">
+  <p class="pergunta">Para que serve <code>app.dependency_overrides[get_interpretador] = lambda: fake</code>?</p>
+  <button class="opcao" type="button">Para trocar o modelo usado em produção.</button>
+  <button class="opcao" type="button">Para ativar o cache do SDK.</button>
+  <button class="opcao" type="button">Para validar o corpo da requisição.</button>
+  <button class="opcao" type="button" data-correta>Para substituir a dependência por um fake nos testes, sem rede e sem custo, sem alterar o código da rota.</button>
+  <div class="explicacao">É injeção de dependência: a rota pede <code>get_interpretador</code> via <code>Depends</code>, e o teste entrega outra implementação. Lembre de limpar os overrides depois (a fixture faz isso) para um teste não contaminar o seguinte.</div>
+</div>
+
+<div class="quiz" id="d02-q4">
+  <p class="pergunta">O modelo recusou a pergunta (<code>RecusaDoModelo</code>). Que status o projeto devolve, e por quê?</p>
+  <button class="opcao" type="button">500, porque é um erro do servidor.</button>
+  <button class="opcao" type="button" data-correta>422, porque a entrada não pôde ser processada; não é falha do nosso servidor nem do provedor.</button>
+  <button class="opcao" type="button">200, porque a API da Anthropic respondeu 200.</button>
+  <button class="opcao" type="button">404, porque a resposta não foi encontrada.</button>
+  <div class="explicacao">A recusa chega como HTTP 200 do provedor, mas para o <em>nosso</em> cliente o pedido não foi atendido por causa do conteúdo dele: 4xx. Devolver 5xx faria o cliente tentar de novo à toa, e 200 esconderia o problema.</div>
+</div>
+
+<div class="quiz" id="d02-q5">
+  <p class="pergunta">A saída estruturada já força o formato JSON. Por que ainda validar com Pydantic no retorno?</p>
+  <button class="opcao" type="button">Não é necessário: o schema garante tudo.</button>
+  <button class="opcao" type="button">Porque JSON é um formato inseguro.</button>
+  <button class="opcao" type="button" data-correta>Restrições como limites e regras entre campos viram só dica no schema e são aplicadas pela validação do Pydantic; além disso a saída pode vir truncada ou ser recusada.</button>
+  <button class="opcao" type="button">Porque o Pydantic é mais rápido que o schema da API.</button>
+  <div class="explicacao">O SDK converte restrições não suportadas pela geração em texto na <code>description</code> e as aplica na validação local. E <code>max_tokens</code> baixo ou <code>refusal</code> deixam a saída sem JSON utilizável.</div>
+</div>
+
+<div class="quiz" id="d02-q6">
+  <p class="pergunta">Em qual situação <code>asyncio.gather</code> traz ganho real?</p>
+  <button class="opcao" type="button" data-correta>Várias chamadas independentes cujo tempo é dominado por espera de rede (I/O-bound).</button>
+  <button class="opcao" type="button">Um cálculo pesado de CPU, como treinar um modelo.</button>
+  <button class="opcao" type="button">Uma única chamada ao LLM.</button>
+  <button class="opcao" type="button">Sempre que o código tem a palavra <code>async</code>.</button>
+  <div class="explicacao">Async sobrepõe esperas. Com uma só chamada não há o que sobrepor, e trabalho de CPU continua ocupando o processador. Em lotes de chamadas, limite a concorrência com um <code>Semaphore</code>.</div>
+</div>
+
+<div class="quiz" id="d02-q7">
+  <p class="pergunta">Por que o Dockerfile copia <code>pyproject.toml</code> e <code>uv.lock</code> e instala antes de copiar <code>src/</code>?</p>
+  <button class="opcao" type="button">Porque o Docker exige essa ordem alfabética.</button>
+  <button class="opcao" type="button">Para o código ficar fora da imagem.</button>
+  <button class="opcao" type="button">Porque <code>src/</code> só pode ser copiado no final do arquivo.</button>
+  <button class="opcao" type="button" data-correta>Para a camada de dependências só ser refeita quando elas mudam; editar o código reaproveita o cache do build.</button>
+  <div class="explicacao">Cada instrução vira uma camada em cache. Dependências mudam raramente e o código muda toda hora: colocar o que muda pouco antes evita reinstalar tudo a cada edição.</div>
+</div>
+
+<div class="quiz" id="d02-q8">
+  <p class="pergunta">Qual é a forma correta de levar a chave da API para o contêiner?</p>
+  <button class="opcao" type="button">Copiar o <code>.env</code> para dentro da imagem com <code>COPY</code>.</button>
+  <button class="opcao" type="button" data-correta>Manter o <code>.env</code> no <code>.dockerignore</code> e passar os valores em tempo de execução (<code>docker run --env-file .env</code> ou segredo da plataforma).</button>
+  <button class="opcao" type="button">Escrever <code>ENV ANTHROPIC_API_KEY=...</code> no Dockerfile.</button>
+  <button class="opcao" type="button">Commitar a chave no repositório e clonar dentro da imagem.</button>
+  <div class="explicacao">Qualquer segredo gravado na imagem (COPY, ENV, clone) fica nas camadas e vaza para quem receber a imagem. Em execução, a variável entra no processo sem ficar na imagem. No Dia 12, o Secret Manager cumpre esse papel na nuvem.</div>
+</div>
+
+<h3>Exercícios práticos</h3>
+
+<article class="exercicio" id="d02-ex1">
+  <header><span class="nivel basico">Básico</span><h4>Endpoint /estimar, uma calculadora sem LLM</h4><span class="tempo">25 min</span></header>
+  <p>Crie <code>POST /estimar</code>: recebe <code>modelo</code>, <code>tokens_entrada</code>, <code>tokens_saida</code> e (opcional) <code>tokens_cache_leitura</code>, e devolve o custo de uma chamada e de 1.000 chamadas iguais, usando <code>custo_usd</code>. Modelo desconhecido e tokens negativos devem virar <strong>422</strong> (validação do Pydantic, sem <code>if</code> manual na rota). Faça num <code>APIRouter</code> em arquivo próprio e escreva os testes.</p>
+  <ul class="criterios"><li>Validação só por modelos Pydantic (<code>Field</code> e <code>field_validator</code>).</li><li>O erro de modelo desconhecido lista as opções válidas.</li><li>Testes cobrem o cálculo, o modelo inválido e os tokens negativos.</li></ul>
+  <details class="dica"><summary>Dica</summary><p><code>router = APIRouter()</code> em <code>src/assistente/estimativa.py</code>, e no <code>api.py</code> um <code>app.include_router(router)</code>. Nos testes, monte um <code>FastAPI()</code> só com o router. O modelo válido é qualquer chave de <code>PRECOS</code>.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="src/assistente/estimativa.py"><pre><code class="language-python">"""Exercício 1 (Dia 2): POST /estimar, calculadora de custo sem LLM, em um APIRouter."""
+from fastapi import APIRouter
+from pydantic import BaseModel, Field, field_validator
+
+from assistente.config import PRECOS
+from assistente.llm import custo_usd
+
+router = APIRouter()
+
+
+class EstimativaIn(BaseModel):
+    modelo: str
+    tokens_entrada: int = Field(ge=0, le=2_000_000)
+    tokens_saida: int = Field(ge=0, le=200_000)
+    tokens_cache_leitura: int = Field(default=0, ge=0, le=2_000_000)
+
+    @field_validator("modelo")
+    @classmethod
+    def modelo_conhecido(cls, valor: str) -&gt; str:
+        # Falha com 422 e lista as opções: o erro já ensina o chamador.
+        if valor not in PRECOS:
+            raise ValueError(f"modelo desconhecido; use um de: {', '.join(sorted(PRECOS))}")
+        return valor
+
+
+class EstimativaOut(BaseModel):
+    custo_usd: float
+    custo_1000_chamadas_usd: float
+
+
+@router.post("/estimar", response_model=EstimativaOut)
+def estimar(corpo: EstimativaIn) -&gt; EstimativaOut:
+    """Custo de uma chamada com esses tokens, e de mil chamadas iguais."""
+    custo = custo_usd(corpo.modelo, corpo.tokens_entrada, corpo.tokens_saida, corpo.tokens_cache_leitura)
+    return EstimativaOut(custo_usd=custo, custo_1000_chamadas_usd=custo * 1000)
+</code></pre></figure>
+    <figure class="codigo" data-arquivo="tests/test_estimativa.py"><pre><code class="language-python">"""Testes do /estimar. Monta um app mínimo só com o router, sem tocar no api.py."""
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from assistente.estimativa import router
+
+app = FastAPI()
+app.include_router(router)
+cliente = TestClient(app)
+
+
+def test_estimar_calcula_o_custo():
+    r = cliente.post("/estimar", json={"modelo": "claude-opus-5-5", "tokens_entrada": 1000, "tokens_saida": 500})
+    assert r.status_code == 200
+    assert r.json()["custo_usd"] == pytest.approx(0.014)
+    assert r.json()["custo_1000_chamadas_usd"] == pytest.approx(14.0)
+
+
+def test_modelo_desconhecido_vira_422_e_lista_as_opcoes():
+    r = cliente.post("/estimar", json={"modelo": "gpt-x", "tokens_entrada": 1, "tokens_saida": 1})
+    assert r.status_code == 422
+    assert "claude-haiku-5-5" in r.text
+
+
+@pytest.mark.parametrize("campo", ["tokens_entrada", "tokens_saida"])
+def test_tokens_negativos_viram_422(campo):
+    corpo = {"modelo": "claude-opus-5-5", "tokens_entrada": 1, "tokens_saida": 1, campo: -5}
+    assert cliente.post("/estimar", json=corpo).status_code == 422
+</code></pre></figure>
+    <p>O <code>field_validator</code> usa <code>PRECOS</code> como fonte da verdade: quando você adicionar um modelo à tabela, a API aceita automaticamente. A mensagem do <code>ValueError</code> vira o texto do 422, então o erro já ensina o chamador. Os limites (<code>le</code>) protegem contra números absurdos. O router isolado deixa o teste independente do <code>api.py</code> e da chave da API.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d02-ex1-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d02-ex2">
+  <header><span class="nivel intermediario">Intermediário</span><h4>Teste de concorrência com cliente assíncrono falso</h4><span class="tempo">35 min</span></header>
+  <p>Escreva testes para <code>interpretar_varias</code> (em <code>interpretar.py</code>) com um cliente assíncrono falso que <strong>mede o pico de chamadas simultâneas</strong>. Verifique que: (a) com <code>simultaneas=3</code> e 8 perguntas, o pico é exatamente 3; (b) com <code>simultaneas=6</code> e 6 perguntas, o pico é 6; (c) uma recusa no meio do lote não derruba as demais e a ordem dos resultados é preservada.</p>
+  <ul class="criterios"><li>Nenhuma chamada de rede e nenhum <code>pytest-asyncio</code>: use <code>asyncio.run</code> no teste.</li><li>O pico é medido por contador no próprio fake.</li><li>A falha aparece como <em>item</em> da lista (<code>return_exceptions=True</code>).</li></ul>
+  <details class="dica"><summary>Dica</summary><p>O fake tem <code>messages.parse</code> assíncrono: incremente um contador, faça <code>await asyncio.sleep(0.02)</code>, decremente e devolva um objeto com <code>stop_reason</code> e <code>parsed_output</code>. Guarde o máximo do contador.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="tests/test_async.py"><pre><code class="language-python">"""Exercício 2 (Dia 2): `interpretar_varias` respeita o limite de simultâneas e isola falhas."""
+import asyncio
+from types import SimpleNamespace
+
+from assistente.interpretar import interpretar_varias
+from assistente.llm import RecusaDoModelo
+from assistente.schemas import ConsultaEstruturada
+
+CONSULTA = ConsultaEstruturada(
+    metrica="pedidos", dimensao="dia", periodo_inicio=None, periodo_fim=None, filtros=[]
+)
+
+
+class ClienteAsyncFalso:
+    """Mede quantas chamadas estão em andamento ao mesmo tempo (o pico)."""
+
+    def __init__(self, atraso: float = 0.02, recusar: str | None = None):
+        self.em_andamento = 0
+        self.pico = 0
+        self.atraso = atraso
+        self.recusar = recusar
+        self.messages = SimpleNamespace(parse=self._parse)
+
+    async def _parse(self, **kwargs):
+        self.em_andamento += 1
+        self.pico = max(self.pico, self.em_andamento)
+        await asyncio.sleep(self.atraso)  # simula a espera de rede
+        self.em_andamento -= 1
+        if self.recusar and self.recusar in kwargs["messages"][0]["content"]:
+            return SimpleNamespace(stop_reason="refusal", parsed_output=None)
+        return SimpleNamespace(stop_reason="end_turn", parsed_output=CONSULTA)
+
+
+def rodar(cliente, perguntas, **kwargs):
+    return asyncio.run(interpretar_varias(cliente, perguntas, **kwargs))
+
+
+def test_respeita_o_limite_de_simultaneas():
+    cliente = ClienteAsyncFalso()
+    resultados = rodar(cliente, [f"pergunta {i}" for i in range(8)], simultaneas=3)
+    assert cliente.pico == 3  # nunca passou do limite, e chegou nele
+    assert resultados == [CONSULTA] * 8
+
+
+def test_sem_limite_pratico_todas_rodam_juntas():
+    cliente = ClienteAsyncFalso()
+    rodar(cliente, [f"pergunta {i}" for i in range(6)], simultaneas=6)
+    assert cliente.pico == 6
+
+
+def test_uma_falha_nao_derruba_o_lote_e_mantem_a_ordem():
+    cliente = ClienteAsyncFalso(recusar="proibida")
+    resultados = rodar(cliente, ["ok 1", "proibida", "ok 2"], simultaneas=2)
+    assert resultados[0] == CONSULTA and resultados[2] == CONSULTA
+    assert isinstance(resultados[1], RecusaDoModelo)
+</code></pre></figure>
+    <p>O <code>sleep</code> do fake simula a espera de rede: sem ele, as corrotinas terminariam antes de outras começarem e o pico nunca passaria de 1. O teste (a) é o que prova o <code>Semaphore</code>: se você o removesse do código, o pico seria 8. Em (c), o resultado da posição 1 é uma <code>RecusaDoModelo</code> <em>devolvida</em>, não levantada, graças ao <code>return_exceptions=True</code>.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d02-ex2-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d02-ex3">
+  <header><span class="nivel intermediario">Intermediário</span><h4>Cache de camadas do Docker, na prática</h4><span class="tempo">25 min</span></header>
+  <p>Demonstre com o seu build que a ordem do Dockerfile importa. (1) Construa a imagem. (2) Edite um comentário em <code>src/assistente/api.py</code> e construa de novo: as camadas de dependências devem aparecer como <code>CACHED</code>. (3) Inverta a ordem no Dockerfile (copie <code>src</code> <em>antes</em> do primeiro <code>uv sync</code>), repita a edição e o build, e compare. (4) Use <code>docker history assistente-api</code> para ver o tamanho de cada camada e responda: qual camada é a maior?</p>
+  <ul class="criterios"><li>Você registra, para cada versão, quais passos foram refeitos.</li><li>Você explica o resultado em uma frase.</li><li>Você restaura o Dockerfile original.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Use <code>docker build -t assistente-api .</code> e olhe as linhas <code>CACHED</code> na saída. Para forçar o rebuild completo e comparar tempo, <code>docker build --no-cache</code>.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <p>Com a ordem correta, depois de editar só código, o Docker reaproveita tudo até o <code>COPY src</code>: o passo <code>uv sync --no-install-project</code> mostra <code>CACHED</code> e só as duas últimas instruções rodam, em segundos. Com a ordem invertida, qualquer edição em <code>src/</code> invalida a camada <code>COPY src</code> <em>antes</em> da instalação, e todas as dependências são baixadas e instaladas de novo (minutos, e dependências pesadas como o SDK do Google, no Dia 3, pioram isso). No <code>docker history</code>, a camada da instalação das dependências é a maior de longe; o código do projeto é desprezível. Conclusão: ordene as instruções da que menos muda para a que mais muda. (Os tempos exatos dependem da sua máquina e do cache; o que vale é a diferença entre CACHED e refeito.)</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d02-ex3-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d02-ex4">
+  <header><span class="nivel desafio">Desafio</span><h4>Cache com validade para o interpretador</h4><span class="tempo">50 min</span></header>
+  <p>Perguntas repetidas custam dinheiro à toa. Escreva <code>com_cache(interpretador, ttl_s=300)</code>: uma função que envolve um interpretador e guarda os resultados em memória. Requisitos: a pergunta é normalizada (caixa e espaços); a entrada expira após <code>ttl_s</code>; a <strong>data de hoje faz parte da chave</strong>; e um acerto de cache devolve um <code>ResultadoLLM</code> com custo e tokens <strong>zerados</strong>. Torne o relógio e o calendário injetáveis para testar sem esperar. Depois use o wrapper como dependência da API.</p>
+  <ul class="criterios"><li>Segunda chamada igual não chama o LLM (contador no fake).</li><li>Expiração por TTL e mudança de dia invalidam o cache (testes com relógio falso).</li><li>Você explica ao menos dois riscos de cachear respostas de LLM.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Chave: <code>(" ".join(pergunta.lower().split()), hoje())</code>. Guarde <code>(momento, valor)</code>. Para zerar o custo em acertos, use <code>dataclasses.replace(resultado, custo_usd=0.0, ...)</code>.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="src/assistente/cache.py"><pre><code class="language-python">"""Exercício 4 (Dia 2): cache com TTL para o interpretador, com a data na chave."""
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import date
+
+from assistente.llm import ResultadoLLM
+from assistente.schemas import ConsultaEstruturada
+
+Interpretador = Callable[[str], tuple[ConsultaEstruturada, ResultadoLLM]]
+
+
+def com_cache(
+    interpretador: Interpretador,
+    *,
+    ttl_s: float = 300.0,
+    agora: Callable[[], float] = time.monotonic,
+    hoje: Callable[[], date] = date.today,
+) -&gt; Interpretador:
+    """Envolve um interpretador com cache em memória.
+
+    A chave inclui a DATA: "vendas de ontem" tem outro significado amanhã, e um cache sem
+    data serviria a resposta de ontem. O texto é normalizado (caixa e espaços).
+    `agora` e `hoje` são injetáveis para testar sem esperar o relógio de verdade.
+    """
+    guardados: dict[tuple[str, date], tuple[float, tuple[ConsultaEstruturada, ResultadoLLM]]] = {}
+
+    def interpretador_com_cache(pergunta: str) -&gt; tuple[ConsultaEstruturada, ResultadoLLM]:
+        chave = (" ".join(pergunta.lower().split()), hoje())
+        achado = guardados.get(chave)
+        if achado is not None and agora() - achado[0] &lt; ttl_s:
+            consulta, original = achado[1]
+            # Acerto de cache não custa nada: não repita o custo e a latência da chamada original.
+            gratis = replace(original, tokens_entrada=0, tokens_saida=0, tokens_cache_leitura=0,
+                             tokens_cache_escrita=0, custo_usd=0.0, latencia_s=0.0)
+            return consulta, gratis
+        valor = interpretador(pergunta)
+        guardados[chave] = (agora(), valor)
+        return valor
+
+    return interpretador_com_cache
+</code></pre></figure>
+    <figure class="codigo" data-arquivo="tests/test_cache.py"><pre><code class="language-python">"""Testes do cache com relógio e calendário falsos."""
+from datetime import date
+
+from assistente.cache import com_cache
+from assistente.llm import ResultadoLLM
+from assistente.schemas import ConsultaEstruturada
+
+CONSULTA = ConsultaEstruturada(
+    metrica="receita", dimensao="dia", periodo_inicio=None, periodo_fim=None, filtros=[]
+)
+
+
+def resultado() -&gt; ResultadoLLM:
+    return ResultadoLLM("{}", "claude-haiku-5-5", 100, 50, 0, 0, 0.5, 0.0001, "end_turn")
+
+
+class Contador:
+    def __init__(self):
+        self.chamadas = 0
+
+    def __call__(self, pergunta: str):
+        self.chamadas += 1
+        return CONSULTA, resultado()
+
+
+class Relogio:
+    def __init__(self):
+        self.segundos = 0.0
+        self.dia = date(2026, 12, 8)
+
+    def agora(self) -&gt; float:
+        return self.segundos
+
+    def hoje(self) -&gt; date:
+        return self.dia
+
+
+def montar(ttl_s=60.0):
+    contador, relogio = Contador(), Relogio()
+    return contador, relogio, com_cache(contador, ttl_s=ttl_s, agora=relogio.agora, hoje=relogio.hoje)
+
+
+def test_segunda_chamada_igual_nao_chama_o_llm_e_nao_cobra():
+    contador, _, interpretar = montar()
+    primeira = interpretar("Receita por categoria")
+    segunda = interpretar("  receita   POR categoria ")  # mesma pergunta, outra grafia
+    assert contador.chamadas == 1
+    assert segunda[0] == primeira[0]
+    assert primeira[1].custo_usd &gt; 0 and segunda[1].custo_usd == 0.0
+
+
+def test_ttl_expira():
+    contador, relogio, interpretar = montar(ttl_s=60)
+    interpretar("Receita")
+    relogio.segundos = 61
+    interpretar("Receita")
+    assert contador.chamadas == 2
+
+
+def test_mudar_o_dia_invalida_o_cache():
+    contador, relogio, interpretar = montar()
+    interpretar("Vendas de ontem")
+    relogio.dia = date(2026, 12, 9)  # "ontem" agora é outro dia
+    interpretar("Vendas de ontem")
+    assert contador.chamadas == 2
+</code></pre></figure>
+    <p>Por que a data na chave: "vendas de ontem" tem outro significado amanhã, e um cache sem data serviria a resposta errada com cara de certa. Riscos de cachear LLM: (1) <strong>respostas obsoletas</strong> quando o dado ou a regra muda; (2) <strong>variabilidade escondida</strong>: a primeira resposta, boa ou ruim, é replicada para sempre dentro do TTL; (3) <strong>vazamento entre usuários</strong>, se a resposta depender de permissões e a chave não as incluir; (4) memória sem limite (este cache não tem tamanho máximo; em produção use uma biblioteca de cache ou Redis). Para usar na API: <code>app.dependency_overrides</code> não é o caminho; troque o corpo de <code>get_interpretador</code> para devolver <code>com_cache(interpretar_pergunta)</code> criado <em>uma vez</em> no módulo (se criar a cada requisição, o cache nasce vazio).</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d02-ex4-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d02-ex5">
+  <header><span class="nivel arquiteto">Pensamento de arquiteto</span><h4>Threads, async ou fila?</h4><span class="tempo">20 min</span></header>
+  <p>O endpoint <code>/perguntar</code> (Dia 3) vai receber, em horário de pico, 20 requisições por segundo, cada uma levando cerca de 3 segundos (quase tudo espera de LLM e de BigQuery). Com rotas <code>def</code>, o servidor roda cada requisição numa thread de um pool de tamanho limitado (o padrão do FastAPI/AnyIO é da ordem de 40 threads; confirme na versão que usar). Esse desenho aguenta? Quais são as alternativas e que limites externos aparecem primeiro? Escreva sua análise antes de abrir a resposta-modelo.</p>
+  <details class="solucao"><summary>Ver resposta-modelo</summary>
+    <p><strong>Conta:</strong> pela Lei de Little, a concorrência média é taxa × tempo = 20 × 3 = <strong>60 requisições em andamento</strong>. Com 40 threads, 20 requisições ficam esperando vaga: a latência sobe, a fila cresce e o p95 explode. <strong>Alternativas:</strong> (1) aumentar o limite de threads: resolve rápido, mas cada thread custa memória e o ganho tem teto; (2) rotas <code>async def</code> com <code>AsyncAnthropic</code> e cliente assíncrono do BigQuery (ou <code>run_in_executor</code>): milhares de esperas simultâneas sem milhares de threads, ao custo de código assíncrono de ponta a ponta e de cuidado para não bloquear; (3) várias instâncias (Cloud Run escala por concorrência: o Dia 12 trata de <code>--concurrency</code> e <code>--max-instances</code>); (4) fila e processamento assíncrono (a requisição vira um job; o cliente consulta o resultado), adequado quando a espera de 3 s é inaceitável de segurar numa conexão ou quando há picos curtos. <strong>Limites externos que aparecem primeiro:</strong> 20 req/s são 1.200 por minuto, e cada pergunta faz várias chamadas ao LLM: o <strong>limite de requisições e de tokens por minuto</strong> do seu nível de uso no provedor provavelmente estoura antes das threads (confira a página de limites); o <strong>custo</strong>: 20 req/s a US$ 0,05 por pergunta são US$ 1 por segundo no pico, daí a necessidade de orçamento por pergunta e de limite de taxa por usuário; e as cotas do BigQuery. <strong>Recomendação:</strong> medir antes de otimizar; começar com <code>def</code> + várias instâncias + limite de taxa na borda (barato e simples); migrar para async se o custo de instâncias ociosas, esperando LLM, justificar; usar fila só se o requisito de latência permitir. O ponto de arquitetura: o gargalo de um sistema de IA costuma ser o limite do provedor e o orçamento, não a CPU.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d02-ex5-ok" data-progress> Concluí este exercício</label>
+</article>
+</section>
+
+<!-- ============ ARMADILHAS ============ -->
+<section class="secao" id="armadilhas">
+<h2>Armadilhas comuns</h2>
+<details class="armadilha"><summary>422 inesperado ao chamar a API pelo PowerShell</summary>
+<p><strong>Causa:</strong> corpo sem <code>-ContentType "application/json"</code>, nome de campo diferente de <code>pergunta</code>, ou JSON montado à mão com aspas erradas.</p>
+<p><strong>Correção:</strong> monte o corpo com <code>@{ pergunta = "..." } | ConvertTo-Json</code>, envie com <code>-ContentType "application/json"</code> e leia o campo <code>detail</code> da resposta: o Pydantic diz qual campo falhou e por quê.</p>
+</details>
+<details class="armadilha"><summary>502 "Não foi possível interpretar a pergunta" com a chave correta</summary>
+<p><strong>Causa:</strong> a saída do modelo não passou na validação: JSON truncado (<code>max_tokens</code> baixo, com o raciocínio consumindo o orçamento), período invertido (<code>periodo_fim</code> antes do início) ou valor fora do <code>Literal</code>.</p>
+<p><strong>Correção:</strong> olhe o log do servidor (a mensagem registra o <code>stop_reason</code> ou o número de erros), aumente <code>max_tokens</code>, e se a violação for sistemática, melhore as <code>description</code> do schema e as regras do system prompt.</p>
+</details>
+<details class="armadilha"><summary>O servidor "congela" e as requisições se enfileiram</summary>
+<p><strong>Causa:</strong> chamada bloqueante dentro de uma rota <code>async def</code> (cliente síncrono do SDK, <code>time.sleep</code>, consulta bloqueante). O laço de eventos fica ocupado e nada mais é atendido.</p>
+<p><strong>Correção:</strong> rota <code>def</code> para código bloqueante, ou <code>AsyncAnthropic</code> com <code>await</code> em rota <code>async def</code>. Nunca misture.</p>
+</details>
+<details class="armadilha"><summary><code>docker build</code> falha com <code>uv.lock</code> não encontrado, ou <code>--locked</code> reclama de lock desatualizado</summary>
+<p><strong>Causa:</strong> o <code>uv.lock</code> está no <code>.gitignore</code>, não existe ou ficou para trás depois de um <code>uv add</code> manual no <code>pyproject.toml</code>. O <code>--locked</code> existe justamente para falhar quando o lock não corresponde.</p>
+<p><strong>Correção:</strong> rode <code>uv lock</code> (ou <code>uv sync</code>), commite o <code>uv.lock</code> e repita o build. O <code>uv.lock</code> nunca deve ser ignorado pelo Git.</p>
+</details>
+<details class="armadilha"><summary>O contêiner sobe, mas dá erro de autenticação (ou a porta não responde)</summary>
+<p><strong>Causa:</strong> (1) o <code>.env</code> tem aspas nos valores e o <code>--env-file</code> do Docker as trata como parte do valor; (2) a variável não foi passada (faltou <code>--env-file</code>); (3) o servidor escuta em <code>127.0.0.1</code> dentro do contêiner, onde a porta publicada não chega.</p>
+<p><strong>Correção:</strong> remova as aspas do <code>.env</code>, confira com <code>docker run --rm --env-file .env assistente-api printenv ANTHROPIC_API_KEY</code> (cuidado: isso imprime a chave no terminal) e mantenha <code>--host 0.0.0.0</code> no comando do uvicorn.</p>
+</details>
+<details class="armadilha"><summary><code>ModuleNotFoundError: No module named 'httpx'</code> ao rodar os testes, ou testes que passam sozinhos e falham juntos</summary>
+<p><strong>Causa:</strong> o <code>TestClient</code> exige o <code>httpx</code> (dependência de desenvolvimento). Quanto aos testes que interferem entre si: um <code>dependency_overrides</code> que não foi limpo.</p>
+<p><strong>Correção:</strong> <code>uv add --dev httpx</code>; e use uma fixture com <code>yield</code> e <code>app.dependency_overrides.clear()</code> depois, como no <code>test_api.py</code>.</p>
+</details>
+</section>
+
+<!-- ============ ENTREVISTA ============ -->
+<section class="secao" id="entrevista">
+<h2>Perguntas de entrevista</h2>
+<details class="armadilha"><summary>Como você testa um serviço que depende de um LLM?</summary>
+<p>Em camadas. Testes unitários com o LLM substituído por um fake verificam o que é determinístico no meu código: contrato de entrada e saída, validação, tradução de erros (recusa, saída truncada, falha de API) e o que é enviado ao provedor. Poucos testes de integração com o modelo real confirmam a ligação. A qualidade das respostas não se testa com unitário: mede-se com evals sobre um conjunto de perguntas, com métricas e portão no CI.</p>
+</details>
+<details class="armadilha"><summary>Por que injetar o LLM como dependência em vez de importá-lo direto na rota?</summary>
+<p>Para trocar a implementação sem mudar a rota: fake nos testes, outro provedor ou modelo mais adiante, versão com cache. A dependência declarada deixa explícito o contrato (a assinatura da função), o que reduz o acoplamento ao provedor e é a base de um bom design de ports and adapters.</p>
+</details>
+<details class="armadilha"><summary>Quando vale usar async num backend que chama LLMs?</summary>
+<p>Quando há muita espera de I/O concorrente: lotes, várias chamadas por requisição, muitos usuários simultâneos. Não ajuda em trabalho de CPU, e o erro clássico é bloquear dentro de <code>async def</code>. Sempre com limite de concorrência (semáforo) por causa do limite de requisições do provedor. Para volume baixo, o código síncrono em rotas <code>def</code> é mais simples e suficiente.</p>
+</details>
+<details class="armadilha"><summary>Como você entrega segredos a um contêiner?</summary>
+<p>Nunca na imagem: nem COPY, nem ENV no Dockerfile, nem no repositório. Em desenvolvimento, <code>--env-file</code> com o <code>.env</code> no <code>.dockerignore</code>. Na nuvem, um gerenciador de segredos (Secret Manager, no Cloud Run) injetado como variável, com conta de serviço de menor privilégio e rotação de chaves.</p>
+</details>
+</section>
+
+<!-- ============ ENTREGA ============ -->
+<section class="secao" id="entrega">
+<h2>Entregável e critério de saída</h2>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d02-f1" data-progress> <code>uv run pytest -q</code> passa (26 testes), sem rede e sem chave de API.</label></li>
+  <li><label><input type="checkbox" id="d02-f2" data-progress> <code>uv run uvicorn assistente.api:app</code> responde <code>/saude</code> e <code>/interpretar</code>, e uma pergunta de duas letras devolve 422 sem chamar o LLM.</label></li>
+  <li><label><input type="checkbox" id="d02-f3" data-progress> A imagem <code>assistente-api</code> roda com <code>docker run --env-file .env -p 8080:8080</code>, e <code>ls -a /app</code> não mostra o <code>.env</code>.</label></li>
+  <li><label><input type="checkbox" id="d02-f4" data-progress> Você consegue explicar, sem olhar: por que a rota é <code>def</code>, para que serve <code>dependency_overrides</code> e por que a data não vai no system prompt.</label></li>
+  <li><label><input type="checkbox" id="d02-f5" data-progress> <code>uv.lock</code>, <code>Dockerfile</code> e <code>.dockerignore</code> estão commitados; o <code>.env</code> não.</label></li>
+</ul>
+<p><strong>Commit sugerido:</strong></p>
+<figure class="codigo"><pre><code class="language-powershell">git add -A
+git commit -m "dia 02: API FastAPI com saida estruturada, testes com LLM falso e Docker"</code></pre></figure>
+<h3>Diário do dia</h3>
+<textarea class="diario" id="d02-diario" rows="6" placeholder="O que aprendi, onde travei, o que fica para amanhã (5 linhas bastam)."></textarea>
+</section>
+
+<!-- ============ RECURSOS ============ -->
+<section class="secao" id="recursos">
+<h2>Recursos do dia</h2>
+<ul>
+  <li><a href="https://platform.claude.com/docs/en/build-with-claude/structured-outputs" target="_blank" rel="noopener">Saídas estruturadas</a> (Anthropic): schemas suportados, recusas e limites.</li>
+  <li><a href="https://fastapi.tiangolo.com" target="_blank" rel="noopener">FastAPI</a>: tutorial, dependências, tratamento de erros e testes.</li>
+  <li><a href="https://docs.pydantic.dev" target="_blank" rel="noopener">Pydantic</a>: modelos, validadores e JSON Schema.</li>
+  <li><a href="https://docs.pytest.org" target="_blank" rel="noopener">pytest</a>: fixtures, parametrize e monkeypatch.</li>
+  <li><a href="https://docs.docker.com" target="_blank" rel="noopener">Docker</a>: boas práticas de Dockerfile, cache de camadas e <code>.dockerignore</code>.</li>
+  <li><a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">uv</a>: guia de integração com Docker (confira a tag da imagem do uv).</li>
+  <li><a href="https://github.com/anthropics/anthropic-sdk-python" target="_blank" rel="noopener">SDK Python da Anthropic</a>: clientes síncrono e assíncrono, streaming, retries.</li>
+  <li>Pesquise: <em>Python asyncio: a conceptual overview</em> (documentação oficial do Python).</li>
+</ul>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

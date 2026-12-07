@@ -1,0 +1,1590 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dia 01 · Panorama e primeira chamada</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="dia-01" data-dia="1" data-titulo="Panorama e primeira chamada" data-tema="Tokens, custo e a primeira chamada medida" data-data="Seg 07/12" data-horas="4h">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Dia 1 · Seg 07/12 · 4h</p>
+  <h1>Panorama de IA e a primeira chamada a um LLM</h1>
+  <p class="dia-tema">Entender o que um LLM é, medir o que ele custa e montar o repositório que vai crescer por 14 dias.</p>
+</header>
+
+<!-- ============ OBJETIVO ============ -->
+<section class="secao" id="objetivo">
+<h2>Objetivo do dia</h2>
+<p>Hoje você constrói a base de tudo: o vocabulário (token, contexto, custo, latência, effort), o repositório <code>assistente-analitico-ia</code> e uma função que chama o modelo e devolve <strong>texto, tokens, latência e custo</strong>. Para um arquiteto de IA, custo e variabilidade não são detalhes de implementação: são requisitos de arquitetura. Quem não mede desde a primeira chamada descobre o problema na fatura, ou em produção.</p>
+<h3>Ao fim do dia você...</h3>
+<ul class="ao-fim">
+  <li>✅ Explica o que é um token e estima o custo de 1.000 chamadas com a tabela de preços, com e sem cache.</li>
+  <li>✅ Tem o repositório com <code>uv</code>, pacote <code>assistente</code> importável, <code>.env</code> fora do Git e o primeiro commit feito.</li>
+  <li>✅ Tem <code>config.py</code> e <code>llm.py</code> funcionando e testados: uma função que chama o modelo e mede uso, latência e custo.</li>
+  <li>✅ Rodou os 3 experimentos (repetição, <code>effort</code>, modelo grande vs pequeno) e preencheu a tabela de resultados.</li>
+  <li>✅ Desenha o mapa das 8 camadas de um sistema de IA e diz em que dia cada uma entra no projeto.</li>
+</ul>
+<p><strong>Pré-requisitos:</strong> o "pré-voo" da página <a href="setup.html">setup.html</a> concluído (Python 3.12, uv, Git, Docker Desktop, gcloud, conta no Console da Anthropic com limite de gastos e projeto GCP com alerta de orçamento). <strong>Horas:</strong> 4h de núcleo (1h30 teoria, 1h setup, 1h30 prática) mais 1 a 2h de extra.</p>
+</section>
+
+<!-- ============ AGENDA ============ -->
+<section class="secao" id="agenda">
+<h2>Agenda do dia</h2>
+<ol class="agenda">
+  <li><span class="hora">1h30</span><div><strong>Teoria</strong><p>Vídeo <em>Intro to Large Language Models</em> (Andrej Karpathy, YouTube) e a seção 2 do <code>PLANO_DE_ESTUDOS.md</code>. Depois, a teoria desta página: tokens, contexto, temperatura, alucinação, custo, latência, effort, recusas, modelos e o mapa de camadas.</p></div></li>
+  <li><span class="hora">1h</span><div><strong>Setup</strong><p>Repositório e projeto Python com <code>uv</code>, estrutura <code>src/assistente</code>, <code>.env</code>, <code>.gitignore</code>, primeiro commit. O pré-voo (instalações e contas) está em <a href="setup.html">setup.html</a>.</p></div></li>
+  <li><span class="hora">1h30</span><div><strong>Prática</strong><p><code>config.py</code>, <code>llm.py</code> e testes; simulação de temperatura; contagem de tokens; três experimentos com a API; tabela de resultados.</p></div></li>
+  <li><span class="hora">+1-2h</span><div><strong>Extra (opcional)</strong><p><em>AI Engineering</em> (Chip Huyen), capítulos 1 e 2, e os exercícios 3 e 4 desta página.</p></div></li>
+</ol>
+</section>
+
+<!-- ============ TEORIA ============ -->
+<section class="secao" id="teoria">
+<h2>Teoria</h2>
+
+<h3>1. O que é um LLM: um previsor de próximo token</h3>
+<p>Um <abbr class="termo" title="Large Language Model: modelo de linguagem treinado em texto em grande escala">LLM</abbr> é uma função que recebe uma sequência de tokens e devolve uma distribuição de probabilidade sobre o próximo token. A geração de texto é um laço: o modelo calcula as probabilidades, escolhe (ou sorteia) um token, anexa à sequência e repete até terminar. Por isso se diz que o modelo é <em>autorregressivo</em>. Cada token novo depende de tudo o que veio antes, inclusive dos tokens que ele mesmo gerou.</p>
+<pre class="diagrama">entrada: "A receita do último trimestre foi"
+            │
+            ▼
+   ┌─────────────────┐    probabilidades do próximo token
+   │      MODELO     │──► " maior" 41%  " de" 28%  " menor" 17% ...
+   └─────────────────┘
+            │  escolhe/sorteia " maior"
+            ▼
+entrada: "A receita do último trimestre foi maior"  ──► repete</pre>
+<p>O treino acontece em duas grandes fases. No <strong>pré-treino</strong>, o modelo aprende a prever o próximo token em volumes enormes de texto. No <strong>pós-treino</strong>, ele é ajustado para seguir instruções, conversar e recusar certos pedidos. Duas consequências práticas importam para o resto do curso:</p>
+<ul>
+  <li><strong>Fluente não é o mesmo que verdadeiro.</strong> O modelo é treinado para produzir texto plausível. A plausibilidade costuma coincidir com a verdade, mas não há um mecanismo interno que garanta isso.</li>
+  <li><strong>O modelo não consulta nada.</strong> O que ele "sabe" está nos pesos, é aproximado e tem data de corte. Os dados da sua empresa (o esquema do BigQuery, as definições de KPI) só chegam a ele pelo <em>contexto</em>: prompt, documentos recuperados ou resultado de ferramentas. Todo o projeto destas duas semanas é sobre fazer essa entrega de forma correta, medida e segura.</li>
+</ul>
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p>Pense no modelo como um motor de cálculo muito capaz que roda <strong>sem conexão com o seu data warehouse</strong>. Ferramentas são a conexão (como um driver ODBC), o contexto é a seleção de dados que você carrega na sessão, e a avaliação é o teste de reconciliação que você já faz entre um dashboard e a fonte.</p></aside>
+
+<h3>2. Tokens e tokenização</h3>
+<p>Um <abbr class="termo" title="Pedaço de texto: palavra inteira, parte de palavra, pontuação ou espaço">token</abbr> é a unidade com que o modelo lê e escreve. O texto passa por um tokenizador que o quebra em pedaços: palavras comuns viram um token, palavras raras ou longas viram vários, e símbolos como chaves, aspas e vírgulas também contam. Tokens importam por três motivos: <strong>custo</strong> (a cobrança é por token), <strong>limite</strong> (a janela de contexto é medida em tokens) e <strong>latência</strong> (a saída é gerada um token por vez).</p>
+<p>Uma regra de bolso para inglês é cerca de 4 caracteres por token. Para português, o mesmo conteúdo costuma render mais tokens: palavras mais longas, flexões e acentos são menos favorecidos no vocabulário. A diferença depende do texto e do modelo, então <strong>meça em vez de chutar</strong>: a API tem um endpoint de contagem (<code>client.messages.count_tokens</code>) que conta sem gerar resposta. Hoje você roda um script que compara pares PT/EN e um trecho de SQL.</p>
+<table>
+<thead><tr><th>Tipo de texto</th><th>Tendência de tokens</th><th>Consequência para o projeto</th></tr></thead>
+<tbody>
+<tr><td>Prosa em inglês</td><td>Menos tokens por palavra</td><td>Referência de custo</td></tr>
+<tr><td>Prosa em português</td><td>Em geral mais tokens para o mesmo conteúdo</td><td>Prompts e respostas em PT custam um pouco mais; meça</td></tr>
+<tr><td>SQL, JSON, código</td><td>Muitos tokens curtos (símbolos)</td><td>Resultados de ferramentas em JSON cru custam caro: compacte</td></tr>
+<tr><td>Números longos e IDs</td><td>Vários tokens por número</td><td>Evite despejar tabelas largas no contexto</td></tr>
+</tbody>
+</table>
+<p>Um detalhe que gera confusão: na resposta da API, <code>usage.input_tokens</code> conta <strong>apenas os tokens de entrada não cacheados</strong>. Os tokens lidos do cache vêm em <code>cache_read_input_tokens</code> e os escritos em <code>cache_creation_input_tokens</code>. O custo real soma os quatro campos, cada um com seu preço. É exatamente o que <code>custo_usd</code> faz mais adiante.</p>
+
+<h3>3. Janela de contexto e a API sem memória</h3>
+<p>A <strong>janela de contexto</strong> é o máximo de tokens que o modelo enxerga em uma chamada, somando entrada e saída. Os modelos que usamos têm janela de 1 milhão de tokens (confirme na página de modelos). Isso é muito, mas não é um convite para despejar tudo: contexto grande custa, aumenta a latência da entrada e dilui a atenção do modelo, que tende a usar pior a informação enterrada no meio de um texto enorme.</p>
+<p>O ponto mais importante é este: <strong>a API é sem estado</strong>. O servidor não lembra da conversa anterior. Um "chat" é uma ilusão construída pelo seu código, que reenvia o histórico a cada turno. Se o histórico tem 10 turnos, a 11ª chamada leva os 10 anteriores mais a pergunta nova, e você paga por todos eles de novo (a menos que o <em>prompt caching</em> reaproveite o prefixo). O custo acumulado de uma conversa cresce de forma aproximadamente quadrática com o número de turnos, e o exercício 4 deste dia faz você calcular isso.</p>
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p>É como um modelo em memória (cubo, QVD): o que não foi carregado na sessão não existe para a consulta. A diferença é que aqui você paga por byte carregado a cada consulta, então "o que carregar" vira decisão de custo e de qualidade. No Dia 3 isso se chama engenharia de contexto.</p></aside>
+
+<h3>4. Embeddings (prévia)</h3>
+<p>Um <strong>embedding</strong> é um vetor de números que representa o significado de um texto. Textos com significado parecido ficam com vetores próximos, e a proximidade se mede com o cosseno. Isso permite busca semântica: achar o parágrafo do glossário que responde a "o que conta como cliente ativo?" mesmo sem palavras em comum. Embeddings são a base do RAG, nos Dias 5 e 6. A Anthropic não tem endpoint de embeddings próprio (recomenda parceiros como a Voyage AI), então no curso usamos um modelo local (<code>fastembed</code>). Por enquanto, guarde apenas a ideia: <em>significado como coordenadas</em>.</p>
+
+<h3>5. Temperatura e amostragem</h3>
+<p>Para gerar o próximo token, o modelo calcula uma pontuação (<em>logit</em>) para cada candidato do vocabulário. O <strong>softmax</strong> transforma essas pontuações em probabilidades que somam 1. A <strong>temperatura</strong> T divide as pontuações antes do softmax: T baixa deixa a distribuição pontuda (o token mais provável domina), T alta a achata (candidatos improváveis ganham chance). No limite T tendendo a zero, a escolha vira "pegue sempre o mais provável".</p>
+<aside class="callout aviso"><strong class="callout-titulo">Atenção: temperature não existe mais nos modelos atuais</strong>
+<p>Tutoriais antigos mandam usar <code>temperature=0</code> para respostas "determinísticas". Nos modelos Claude atuais, <code>temperature</code>, <code>top_p</code> e <code>top_k</code> <strong>não existem mais no SDK e a API devolve erro 400</strong> se você enviá-los. Por isso o exercício "rodar com 3 temperaturas" do plano original foi substituído hoje por três experimentos que funcionam de verdade: repetição, <code>effort</code> e escolha de modelo. O conceito continua valendo (o modelo continua sorteando de uma distribuição), e é isso que você simula em Python puro.</p></aside>
+<p>Como controlar a variação hoje? Não há um botão único, e vale desconfiar de quem promete um. As alavancas reais são:</p>
+<ul>
+  <li><strong>Instruções claras e formato fechado.</strong> Uma saída estruturada com valores enumerados (Dia 2) elimina a variação de forma, sobrando só a variação de conteúdo.</li>
+  <li><strong>Exemplos</strong> (<em>few-shot</em>, Dia 3) que mostram o formato e as convenções esperadas.</li>
+  <li><strong><code>effort</code></strong>, que muda a profundidade de raciocínio (seção 9).</li>
+  <li><strong>Decomposição</strong> da tarefa em passos pequenos, cada um com saída verificável.</li>
+  <li><strong>Medição com repetição</strong>: rode N vezes e meça a taxa de acerto, em vez de confiar em uma execução (Dia 4).</li>
+  <li><strong>Código no lugar de LLM</strong> quando a tarefa exige resultado idêntico sempre: cálculo, regra de negócio, lookup.</li>
+</ul>
+<p>Mesmo onde a temperatura zero existia, ela não garantia respostas idênticas: hardware, agrupamento de requisições e aritmética de ponto flutuante introduzem diferenças. Trate o não-determinismo como propriedade do sistema e projete em volta dele.</p>
+
+<h3>6. Alucinação: causas e mitigação</h3>
+<p>Alucinação é a geração de conteúdo plausível e falso apresentado com confiança. Ela não é um defeito eventual: é consequência de o modelo otimizar plausibilidade. As causas mais comuns em sistemas de dados:</p>
+<ul>
+  <li><strong>Lacuna de conhecimento:</strong> o modelo não tem o dado (privado, recente) e preenche com algo plausível. Em text-to-SQL, aparece como coluna ou tabela inventada.</li>
+  <li><strong>Pergunta ambígua:</strong> "receita" inclui devoluções? "Último trimestre" é de calendário ou os últimos 90 dias? O modelo escolhe uma leitura sem avisar.</li>
+  <li><strong>Pressão para responder:</strong> um prompt que não permite "não sei" empurra o modelo a chutar.</li>
+  <li><strong>Contexto ruidoso ou longo demais:</strong> o trecho relevante se perde.</li>
+  <li><strong>Raciocínio em vários passos:</strong> um erro cedo se propaga e o resultado final parece coerente.</li>
+</ul>
+<table>
+<thead><tr><th>Mitigação</th><th>Ataca qual causa</th><th>Onde entra no projeto</th></tr></thead>
+<tbody>
+<tr><td>Grounding: dar os dados reais no contexto</td><td>Lacuna de conhecimento</td><td>Esquema gerado do BigQuery (Dia 3), glossário (Dia 5)</td></tr>
+<tr><td>Ferramentas: calcular em vez de "lembrar"</td><td>Lacuna, raciocínio em passos</td><td><code>executar_sql_seguro</code> (Dia 3)</td></tr>
+<tr><td>Restringir a saída (enum, schema)</td><td>Formato inventado</td><td>Saída estruturada (Dia 2)</td></tr>
+<tr><td>Permitir abstenção explícita</td><td>Pressão para responder</td><td>Prompts e evals de "sem resposta" (Dias 3 a 6)</td></tr>
+<tr><td>Verificação determinística</td><td>Todas, na saída</td><td>Dry-run do SQL, comparação de resultados (Dias 3 e 4)</td></tr>
+<tr><td>Citar a fonte</td><td>Confiança indevida</td><td>RAG com id de trecho (Dia 6)</td></tr>
+</tbody>
+</table>
+<aside class="callout dica"><strong class="callout-titulo">Regra de linhagem</strong>
+<p>Você já desconfia de número de dashboard sem linhagem. Aplique o mesmo critério: <strong>toda resposta numérica do assistente deve vir acompanhada do SQL que a gerou</strong>. É o que o endpoint <code>/perguntar</code> do Dia 3 devolve.</p></aside>
+
+<h3>7. Custo: tabela de preços e cálculo</h3>
+<p>A API cobra por milhão de tokens, com preço diferente para entrada e saída (a saída é bem mais cara). Os valores abaixo são a tabela de novembro de 2026 usada no curso. <strong>Confira sempre na página oficial de preços</strong>, porque preços e modelos mudam.</p>
+<table>
+<thead><tr><th>Modelo (ID)</th><th>Entrada (US$/M)</th><th>Saída (US$/M)</th><th>Leitura de cache (US$/M)</th></tr></thead>
+<tbody>
+<tr><td><code>claude-opus-5-5</code> (grande)</td><td>4,00</td><td>20,00</td><td>0,20</td></tr>
+<tr><td><code>claude-sonnet-5-5</code> (médio)</td><td>2,00</td><td>10,00</td><td>0,10</td></tr>
+<tr><td><code>claude-haiku-5-5</code> (pequeno)</td><td>0,10</td><td>0,50</td><td>0,01 (estimado, confira)</td></tr>
+</tbody>
+</table>
+<p>O Haiku 5.5 tem esse preço para prompts de até 100 mil tokens. A <strong>escrita</strong> no cache custa cerca de 1,25 vez o preço da entrada. A fórmula do custo de uma chamada é:</p>
+<pre class="diagrama">custo = entrada·p_entrada + saída·p_saída + cache_leitura·p_cache + cache_escrita·1,25·p_entrada
+        (tokens × preço por milhão ÷ 1.000.000)</pre>
+<p>Exemplo com uma chamada típica do projeto: 2.000 tokens de entrada e 500 de saída. Veja o custo de 1.000 chamadas iguais, sem cache e com 1.500 dos 2.000 tokens de entrada lidos do cache (valores calculados com a função <code>custo_usd</code> que você escreve hoje):</p>
+<table>
+<thead><tr><th>Modelo</th><th>Por chamada</th><th>1.000 chamadas, sem cache</th><th>1.000 chamadas, com cache</th></tr></thead>
+<tbody>
+<tr><td>Opus 5.5</td><td>US$ 0,0180</td><td>US$ 18,00</td><td>US$ 12,30</td></tr>
+<tr><td>Sonnet 5.5</td><td>US$ 0,0090</td><td>US$ 9,00</td><td>US$ 6,15</td></tr>
+<tr><td>Haiku 5.5</td><td>US$ 0,00045</td><td>US$ 0,45</td><td>US$ 0,32 (aprox.)</td></tr>
+</tbody>
+</table>
+<p>Três coisas multiplicam esse número sem você perceber. Primeira: o <strong>raciocínio</strong> (thinking) é cobrado como saída. Segunda: <strong>agentes</strong> fazem várias chamadas por pergunta, e cada uma reenvia o histórico. Terceira: <strong>contexto cresce</strong> a cada iteração. Duas alavancas reduzem: o <strong>prompt caching</strong> (Dia 11) e a <strong>Batch API</strong>, que cobra 50% a menos em troca de resposta assíncrona, ideal para avaliações offline grandes. Mais adiante você vai falar de "custo por tarefa concluída" em vez de "custo por token": é a métrica de FinOps que interessa ao negócio.</p>
+<aside class="callout custo"><strong class="callout-titulo">Custo e limite de gastos</strong>
+<p>O uso da API é cobrado à parte de qualquer plano claude.ai. Antes de rodar qualquer script que chame a API, confirme que a sua chave tem <strong>limite de gastos configurado no Console</strong> (passo a passo em <a href="setup.html">setup.html</a>). Todos os scripts do curso mostram o custo estimado e usam limites de tokens.</p></aside>
+
+<h3>8. Latência: TTFT e tokens por segundo</h3>
+<p>Latência tem duas partes. O <strong>TTFT</strong> (<em>time to first token</em>) é o tempo até o primeiro texto aparecer: depende do tamanho da entrada e da fila do servidor. A <strong>vazão de saída</strong> (tokens por segundo) determina o resto: o tempo total é aproximadamente <code>TTFT + tokens_de_saída / tokens_por_segundo</code>. Daí saem regras úteis. Saída longa e raciocínio longo aumentam o tempo total. Modelo pequeno responde mais rápido. <code>effort</code> alto aumenta a latência. <strong>Streaming</strong> melhora a percepção (o usuário vê texto cedo), mas não reduz o tempo total nem o custo.</p>
+<p>Em produção você acompanha percentis, não médias: p50 e p95 (Dias 4 e 11). Um assistente com média de 4 s e p95 de 25 s tem um problema que a média esconde.</p>
+
+<h3>9. Raciocínio adaptativo e <code>effort</code></h3>
+<p>Os modelos atuais podem "pensar" antes de responder: geram tokens de raciocínio internos e só depois o texto final. O raciocínio é <strong>adaptativo</strong>: o modelo decide quanto pensar conforme a dificuldade, e no Opus 5.5 ele fica ligado (não envie <code>thinking={"type": "disabled"}</code> nem <code>budget_tokens</code>). Você controla a profundidade com <code>output_config={"effort": "low" | "medium" | "high" | "xhigh" | "max"}</code>. O padrão do Opus 5.5 e do Haiku 5.5 é <code>medium</code>. O texto do raciocínio vem omitido por padrão, mas <strong>é cobrado como tokens de saída</strong> e conta para <code>max_tokens</code>.</p>
+<p>O trade-off é direto: mais <code>effort</code> significa mais tokens de saída, mais latência e, em tarefas difíceis, melhor qualidade. Em tarefas simples, não melhora nada e custa mais. A consequência prática mais comum é esta: se <code>max_tokens</code> for baixo e o raciocínio for longo, a resposta pode vir <strong>sem texto</strong> e com <code>stop_reason == "max_tokens"</code>. Por isso o <code>llm.py</code> usa <code>max_tokens=2000</code> por padrão e os experimentos usam folga.</p>
+
+<h3>10. Recusas (<code>refusal</code>) e fallback</h3>
+<p>Quando o modelo recusa um pedido por segurança, a API responde <strong>HTTP 200</strong> com <code>stop_reason == "refusal"</code> e conteúdo possivelmente vazio. O SDK não levanta exceção, então o código precisa checar. A regra do projeto: verificar o <code>stop_reason</code> antes de ler <code>content</code> e, em caso de recusa, levantar uma exceção própria (<code>RecusaDoModelo</code>), que a API traduz em resposta HTTP adequada (Dia 2). Não faça retry cego: o mesmo pedido tende a ser recusado de novo.</p>
+<aside class="callout info"><strong class="callout-titulo">Leitura opcional: fallback no servidor</strong>
+<p>Existe um mecanismo opt-in de fallback no servidor, acessível por <code>client.beta.messages.create(..., betas=["server-side-fallback-2026-07-01"], fallbacks="default")</code>. É recurso beta e o nome do cabeçalho pode mudar: confirme na documentação antes de usar. Nos exemplos do projeto tratamos a recusa com <code>RecusaDoModelo</code>.</p></aside>
+
+<h3>11. Panorama de modelos e critérios de escolha</h3>
+<p>Os provedores organizam seus modelos em famílias por porte: um <strong>grande</strong> (melhor qualidade, mais caro e lento), um <strong>médio</strong> (equilíbrio) e um <strong>pequeno</strong> (barato e rápido). No projeto usamos os três da família Claude: Opus 5.5, Sonnet 5.5 e Haiku 5.5, com os IDs exatos e sem sufixo de data. Há também modelos de pesos abertos (famílias como Llama, Mistral, Qwen e outras), que você hospeda e opera.</p>
+<table>
+<thead><tr><th>Critério</th><th>API de modelo proprietário</th><th>Modelo aberto auto-hospedado</th></tr></thead>
+<tbody>
+<tr><td>Qualidade de ponta</td><td>Em geral melhor</td><td>Varia muito por tamanho</td></tr>
+<tr><td>Operação</td><td>Nenhuma (paga por token)</td><td>GPUs, serving, monitoramento: você opera</td></tr>
+<tr><td>Custo</td><td>Variável, proporcional ao uso</td><td>Fixo e alto; compensa só com volume alto e constante</td></tr>
+<tr><td>Dados e residência</td><td>Dados saem da sua rede: exige contrato (DPA), região, política de retenção</td><td>Dados ficam sob seu controle</td></tr>
+<tr><td>Lock-in</td><td>Maior (formato de API, recursos exclusivos)</td><td>Menor</td></tr>
+</tbody>
+</table>
+<p>Critérios para escolher, em ordem: <strong>1)</strong> qualidade na <em>sua</em> tarefa, medida com eval (Dia 4); <strong>2)</strong> custo por tarefa concluída; <strong>3)</strong> latência aceitável; <strong>4)</strong> requisitos de privacidade e residência (GDPR); <strong>5)</strong> recursos necessários (ferramentas, saída estruturada, janela); <strong>6)</strong> limites de taxa e disponibilidade. A estratégia sensata: comece com o modelo grande para ter uma linha de base de qualidade e depois meça se um menor basta. No projeto, o papel de cada um fica assim:</p>
+<table>
+<thead><tr><th>Modelo</th><th>Uso previsto no projeto</th></tr></thead>
+<tbody>
+<tr><td>Opus 5.5 (<code>MODELO_GRANDE</code>)</td><td>Agente de SQL e investigação (Dias 3 e 8), linha de base dos evals</td></tr>
+<tr><td>Sonnet 5.5 (<code>MODELO_MEDIO</code>)</td><td>Meio-termo a comparar nos evals</td></tr>
+<tr><td>Haiku 5.5 (<code>MODELO_PEQUENO</code>)</td><td>Interpretar perguntas (Dia 2), reranking (Dia 6), tarefas de classificação e roteamento (Dia 11)</td></tr>
+</tbody>
+</table>
+
+<h3>12. O mapa das camadas de um sistema de IA e o papel do arquiteto</h3>
+<p>Um sistema de IA em produção é muito mais do que "chamar o modelo". O mapa abaixo organiza as 8 camadas que você vai percorrer em 14 dias. Cada camada tem uma pergunta que o arquiteto precisa saber responder, um modo típico de falhar e um dia do plano em que ela entra.</p>
+<pre class="diagrama">┌────────────────────────── GOVERNANÇA (políticas, risco, conformidade) ───────────────┐
+│  ┌──────────────────────── OPERAÇÃO (tracing, custo, CI, deploy) ──────────────────┐ │
+│  │  ┌───────────────────── SEGURANÇA (guardrails, privilégio mínimo) ────────────┐ │ │
+│  │  │  ┌──────────────── AVALIAÇÃO (evals, golden dataset, métricas) ──────────┐ │ │ │
+│  │  │  │  ┌───────── DADOS (BigQuery, glossário, índice vetorial) ───────────┐ │ │ │ │
+│  │  │  │  │  FERRAMENTAS (SQL seguro, busca, anomalias, MCP)                 │ │ │ │ │
+│  │  │  │  │  CONTEXTO (prompt, exemplos, histórico, recuperação)             │ │ │ │ │
+│  │  │  │  │  MODELO (grande, médio, pequeno; effort)                         │ │ │ │ │
+│  │  │  │  └──────────────────────────────────────────────────────────────────┘ │ │ │ │
+│  │  │  └───────────────────────────────────────────────────────────────────────┘ │ │ │
+│  │  └────────────────────────────────────────────────────────────────────────────┘ │ │
+│  └──────────────────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────────────────┘</pre>
+<table>
+<thead><tr><th>Camada</th><th>Pergunta do arquiteto</th><th>Falha típica</th><th>Dia</th></tr></thead>
+<tbody>
+<tr><td>Modelo</td><td>Qual modelo, com que profundidade, a que custo?</td><td>Usar o maior para tudo</td><td>1, 11</td></tr>
+<tr><td>Contexto</td><td>O que o modelo precisa ver, em que ordem?</td><td>Contexto enorme e ruidoso</td><td>3, 5, 6</td></tr>
+<tr><td>Ferramentas</td><td>O que o modelo pode fazer, com que limites?</td><td>Ferramenta com poder demais</td><td>3, 8, 9</td></tr>
+<tr><td>Dados</td><td>De onde vem a verdade, quem pode ver o quê?</td><td>Definição de KPI ambígua</td><td>3, 5, 6</td></tr>
+<tr><td>Avaliação</td><td>Como sei que melhorou ou piorou?</td><td>"Parece bom" sem número</td><td>4, 6</td></tr>
+<tr><td>Segurança</td><td>O que acontece se alguém tentar abusar?</td><td>Injection, vazamento de PII</td><td>3, 10</td></tr>
+<tr><td>Operação</td><td>Quanto custa, quanto demora, o que quebrou?</td><td>Sem tracing nem orçamento</td><td>11, 12</td></tr>
+<tr><td>Governança</td><td>Que regras e riscos se aplicam?</td><td>Descobrir GDPR e EU AI Act tarde</td><td>13</td></tr>
+</tbody>
+</table>
+<p>O papel do arquiteto não é escolher o modelo da moda. É decidir trade-offs entre qualidade, custo, latência e risco, e garantir que <strong>cada camada tenha dono, métrica e plano de falha</strong>. Como analytics engineer, você já domina três das oito camadas (dados, governança de dados, métricas de negócio). O curso cobre as outras cinco, e o fio condutor é o mesmo que você usa em BI: nenhum número sem origem, nenhuma mudança sem medição.</p>
+</section>
+
+<!-- ============ EXEMPLOS ============ -->
+<section class="secao" id="exemplos">
+<h2>Exemplos comentados</h2>
+
+<h3>Exemplo 1: o que a temperatura faz (Python puro, sem API)</h3>
+<p>O script abaixo implementa softmax com temperatura e sorteia 1.000 tokens para cada valor de T. Os logits são inventados; o mecanismo é o real. Não gasta nada.</p>
+<figure class="codigo" data-arquivo="scripts/dia01_softmax.py"><pre><code class="language-python">"""Dia 1: o que a "temperatura" faz, simulado em Python puro (sem API, custo zero).
+
+O modelo calcula uma pontuação (logit) para cada token candidato. O softmax transforma
+as pontuações em probabilidades; a temperatura T divide as pontuações antes do softmax.
+
+Rode com:  uv run python scripts/dia01_softmax.py
+"""
+import math
+import random
+from collections import Counter
+
+CONTEXTO = "A receita do último trimestre foi"
+
+# Logits INVENTADOS, só para ilustrar. Num modelo real são milhares de candidatos.
+CANDIDATOS = {
+    " maior": 2.0,
+    " de": 1.6,
+    " menor": 1.1,
+    " estável": 0.4,
+    " R$": 0.0,
+}
+
+
+def softmax(logits: list[float], temperatura: float = 1.0) -&gt; list[float]:
+    """Converte logits em probabilidades. T pequeno afunila, T grande achata."""
+    t = max(temperatura, 1e-6)  # evita divisão por zero
+    escalados = [x / t for x in logits]
+    maior = max(escalados)  # subtrair o maior valor evita overflow no exp()
+    exps = [math.exp(x - maior) for x in escalados]
+    soma = sum(exps)
+    return [e / soma for e in exps]
+
+
+def entropia_bits(probs: list[float]) -&gt; float:
+    """Incerteza da distribuição: 0 bits = certeza total; log2(n) = tudo igualmente provável."""
+    return -sum(p * math.log2(p) for p in probs if p &gt; 0)
+
+
+def amostrar(tokens: list[str], probs: list[float], n: int, semente: int = 7) -&gt; Counter:
+    """Sorteia n vezes um token segundo as probabilidades (é isso que a geração faz, passo a passo)."""
+    sorteador = random.Random(semente)
+    return Counter(sorteador.choices(tokens, weights=probs, k=n))
+
+
+def main() -&gt; None:
+    tokens = list(CANDIDATOS)
+    logits = list(CANDIDATOS.values())
+    print(f'Contexto: "{CONTEXTO}" ... próximo token?\n')
+
+    for t in (0.2, 0.7, 1.0, 1.5, 3.0):
+        probs = softmax(logits, t)
+        sorteios = amostrar(tokens, probs, n=1000)
+        print(f"Temperatura {t}  (entropia {entropia_bits(probs):.2f} bits)")
+        for token, p in zip(tokens, probs):
+            barra = "#" * round(p * 40)
+            print(f"  {token!r:12} p={p:5.1%} sorteado {sorteios[token]:4d}x  {barra}")
+        print()
+
+    # Limite T -&gt; 0: a escolha vira "pegue sempre o token mais provável" (guloso).
+    guloso = tokens[logits.index(max(logits))]
+    print(f"T -&gt; 0 equivale a escolher sempre o mais provável: {guloso!r}")
+    print("Mesmo assim, determinismo total não é garantido em serviços reais:")
+    print("hardware, lotes de requisições e arredondamentos de ponto flutuante variam.")
+
+
+if __name__ == "__main__":
+    main()
+</code></pre></figure>
+<p><strong>Saída esperada</strong> (trecho; as probabilidades são exatas, os sorteios podem variar um pouco entre versões do Python):</p>
+<figure class="codigo"><pre><code class="language-text">Temperatura 0.2  (entropia 0.60 bits)
+  ' maior'     p=87.2% sorteado  864x  ###################################
+  ' de'        p=11.8% sorteado  128x  #####
+  ' menor'     p= 1.0% sorteado    8x
+  ' estável'   p= 0.0% sorteado    0x
+  ' R$'        p= 0.0% sorteado    0x
+
+Temperatura 1.0  (entropia 2.01 bits)
+  ' maior'     p=41.4% sorteado  448x  #################
+  ' de'        p=27.8% sorteado  258x  ###########
+  ' menor'     p=16.8% sorteado  149x  #######
+  ' estável'   p= 8.4% sorteado   83x  ###
+  ' R$'        p= 5.6% sorteado   62x  ##
+
+Temperatura 3.0  (entropia 2.28 bits)
+  ' maior'     p=26.9% sorteado  308x  ###########
+  ...
+</code></pre></figure>
+<p>Leia a saída: com T=0,2 o token mais provável sai em cerca de 86% dos sorteios; com T=3,0 a distribuição quase se achata. A entropia mede a incerteza. É por isso que repetir a mesma pergunta pode dar respostas diferentes: em cada passo há um sorteio.</p>
+
+<h3>Exemplo 2: o custo de 1.000 chamadas com a função do projeto</h3>
+<figure class="codigo" data-arquivo="calculo_rapido.py"><pre><code class="language-python">from assistente.config import MODELO_GRANDE, MODELO_MEDIO, MODELO_PEQUENO
+from assistente.llm import custo_usd
+
+for modelo in (MODELO_GRANDE, MODELO_MEDIO, MODELO_PEQUENO):
+    sem_cache = custo_usd(modelo, 2000, 500)
+    com_cache = custo_usd(modelo, 500, 500, cache_leitura=1500)
+    print(f"{modelo:20} 1.000 chamadas: US$ {sem_cache * 1000:7.2f} sem cache | US$ {com_cache * 1000:7.2f} com cache")
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-text">claude-opus-5-5      1.000 chamadas: US$   18.00 sem cache | US$   12.30 com cache
+claude-sonnet-5-5    1.000 chamadas: US$    9.00 sem cache | US$    6.15 com cache
+claude-haiku-5-5     1.000 chamadas: US$    0.45 sem cache | US$    0.32 com cache
+</code></pre></figure>
+
+<h3>Exemplo 3: a primeira chamada com o SDK, sem abstração</h3>
+<p>Antes de usar o <code>llm.py</code>, veja a chamada crua. Duas coisas para notar: o cliente lê a chave de <code>ANTHROPIC_API_KEY</code> sozinho, e <code>content</code> é uma <strong>lista de blocos</strong>, não uma string. Com raciocínio ligado, o primeiro bloco pode não ser texto, então filtre por <code>type</code>.</p>
+<figure class="codigo" data-arquivo="primeira_chamada.py"><pre><code class="language-python">import anthropic
+from dotenv import load_dotenv
+
+load_dotenv()  # carrega o .env para o ambiente
+client = anthropic.Anthropic()
+
+resp = client.messages.create(
+    model="claude-haiku-5-5",
+    max_tokens=500,  # folga: o raciocínio também consome este teto
+    messages=[{"role": "user", "content": "Em uma frase: o que é ticket médio?"}],
+)
+
+texto = "".join(b.text for b in resp.content if b.type == "text")
+print(texto)
+print("stop_reason:", resp.stop_reason)
+print("uso:", resp.usage.input_tokens, "entrada |", resp.usage.output_tokens, "saída")
+</code></pre></figure>
+<p><strong>Formato da saída</strong> (os números e o texto variam a cada execução; isto é só um exemplo da forma):</p>
+<figure class="codigo"><pre><code class="language-text">Ticket médio é o valor médio gasto por pedido, calculado dividindo a receita total pelo número de pedidos.
+stop_reason: end_turn
+uso: 19 entrada | 42 saída
+</code></pre></figure>
+<aside class="callout custo"><strong class="callout-titulo">Custo</strong>
+<p>Esta chamada, no Haiku, custa uma fração minúscula de centavo. Os três experimentos de hoje, juntos, ficam na faixa de centavos a algumas dezenas de centavos de dólar, dependendo de quanto o modelo grande "pensa". O script mostra o teto teórico e pede confirmação antes de gastar.</p></aside>
+
+<h3>Exemplo 4: <code>config.py</code>, o lugar único de modelos, preços e limites</h3>
+<figure class="codigo" data-arquivo="src/assistente/config.py"><pre><code class="language-python">"""Configuração central do projeto: modelos, preços, limites e variáveis de ambiente.
+
+Tudo que muda com frequência (modelo, preço, limite) mora aqui, num lugar só.
+"""
+import os
+
+from dotenv import load_dotenv
+
+# Lê o arquivo .env da raiz do projeto (se existir) e joga os valores em os.environ.
+# Em produção (Cloud Run) não há .env: as variáveis vêm do ambiente e esta linha não faz nada.
+load_dotenv()
+
+# --- Modelos (IDs exatos, sem sufixo de data) -------------------------------------------
+MODELO_GRANDE = "claude-opus-5-5"
+MODELO_MEDIO = "claude-sonnet-5-5"
+MODELO_PEQUENO = "claude-haiku-5-5"
+
+# --- Preços em USD por 1 milhão de tokens -----------------------------------------------
+# CONFIRA na página oficial de preços antes de confiar nestes números (tabela de nov/2026).
+PRECOS = {
+    "claude-opus-5-5": {"entrada": 4.00, "saida": 20.00, "cache_leitura": 0.20},
+    "claude-sonnet-5-5": {"entrada": 2.00, "saida": 10.00, "cache_leitura": 0.10},
+    "claude-haiku-5-5": {"entrada": 0.10, "saida": 0.50, "cache_leitura": 0.01},
+}
+
+# --- Google Cloud / BigQuery ------------------------------------------------------------
+GCP_PROJECT = os.getenv("GCP_PROJECT")
+BQ_DATASET = "bigquery-public-data.thelook_ecommerce"
+# "events" fica de fora de propósito: quanto menos tabelas o modelo enxerga, menor a superfície de risco.
+TABELAS_PERMITIDAS = {
+    "orders",
+    "order_items",
+    "products",
+    "users",
+    "inventory_items",
+    "distribution_centers",
+}
+BQ_MAX_BYTES = int(os.getenv("BQ_MAX_BYTES", 1_000_000_000))  # 1 GB por consulta
+BQ_LIMITE_LINHAS = 1000
+
+# --- Limites do agente ------------------------------------------------------------------
+MAX_ITERACOES_AGENTE = 8
+ORCAMENTO_USD_POR_PERGUNTA = 0.50
+</code></pre></figure>
+<p>Dois cuidados. <code>load_dotenv()</code> procura o <code>.env</code> a partir da pasta do arquivo e sobe até a raiz do projeto, então funciona de qualquer diretório. Em produção não há <code>.env</code>, a linha vira um no-op e as variáveis vêm do ambiente. E os preços ficam num dicionário só: quando mudarem, você altera um lugar e os testes de custo continuam valendo.</p>
+
+<h3>Exemplo 5: <code>llm.py</code>, a camada fina sobre o SDK</h3>
+<figure class="codigo" data-arquivo="src/assistente/llm.py"><pre><code class="language-python">"""Camada fina sobre o SDK da Anthropic.
+
+Uma função (`chamar_llm`) para chamadas simples de turno único, que devolve o texto
+junto com tokens, latência e custo. O agente do Dia 3 precisa de mais controle
+(histórico, ferramentas) e usa o cliente diretamente.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any
+
+import anthropic
+from pydantic import BaseModel
+
+from assistente.config import MODELO_GRANDE, PRECOS
+
+
+class RecusaDoModelo(Exception):
+    """O modelo recusou a solicitação por segurança (stop_reason == "refusal").
+
+    A API responde HTTP 200 nesse caso, então o SDK não levanta exceção sozinho.
+    """
+
+
+@dataclass
+class ResultadoLLM:
+    """Tudo que importa sobre uma chamada: resposta, uso, tempo e custo."""
+
+    texto: str
+    modelo: str
+    tokens_entrada: int  # só os tokens NÃO cacheados (campo input_tokens da API)
+    tokens_saida: int
+    tokens_cache_leitura: int
+    tokens_cache_escrita: int
+    latencia_s: float
+    custo_usd: float
+    stop_reason: str
+    parsed: Any = None  # instância do modelo Pydantic quando `formato` é usado
+    bruto: Any = None  # resposta original do SDK, para depuração
+
+
+@lru_cache(maxsize=1)
+def get_client() -&gt; anthropic.Anthropic:
+    """Cliente único do processo.
+
+    Lê ANTHROPIC_API_KEY do ambiente. O SDK já faz retry com backoff em erros
+    transitórios (429, 5xx, conexão): por isso NÃO escrevemos laço de retry próprio.
+    """
+    return anthropic.Anthropic(max_retries=2, timeout=60.0)
+
+
+def custo_usd(
+    modelo: str,
+    entrada: int,
+    saida: int,
+    cache_leitura: int = 0,
+    cache_escrita: int = 0,
+) -&gt; float:
+    """Custo em USD de uma chamada, a partir dos tokens de `response.usage`.
+
+    custo = entrada*p_in + saida*p_out + cache_leitura*p_cache + cache_escrita*1,25*p_in
+    (preços por 1 milhão de tokens). `entrada` são só os tokens NÃO cacheados.
+    """
+    if modelo not in PRECOS:
+        raise KeyError(f"Modelo sem preço em config.PRECOS: {modelo!r}")
+    p = PRECOS[modelo]
+    total = (
+        entrada * p["entrada"]
+        + saida * p["saida"]
+        + cache_leitura * p["cache_leitura"]
+        + cache_escrita * 1.25 * p["entrada"]
+    )
+    return total / 1_000_000
+
+
+def chamar_llm(
+    prompt: str,
+    *,
+    modelo: str = MODELO_GRANDE,
+    system: str | None = None,
+    max_tokens: int = 2000,
+    effort: str | None = None,
+    formato: type[BaseModel] | None = None,
+) -&gt; ResultadoLLM:
+    """Chama o modelo com uma mensagem de usuário e mede o resultado.
+
+    - `effort`: "low" | "medium" | "high" | "xhigh" | "max" (profundidade de raciocínio).
+    - `formato`: classe Pydantic. Se dado, usa saída estruturada (`messages.parse`) e
+      preenche `ResultadoLLM.parsed` com a instância já validada.
+    - Levanta `RecusaDoModelo` se o modelo recusar.
+
+    Atenção: o raciocínio (thinking) consome o mesmo orçamento de `max_tokens`.
+    """
+    client = get_client()
+    parametros: dict[str, Any] = {
+        "model": modelo,
+        "max_tokens": max_tokens,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    if system:
+        parametros["system"] = system
+    if effort:
+        parametros["output_config"] = {"effort": effort}
+
+    inicio = time.perf_counter()
+    if formato is not None:
+        resp = client.messages.parse(output_format=formato, **parametros)
+    else:
+        resp = client.messages.create(**parametros)
+    latencia = time.perf_counter() - inicio
+
+    # Checar a recusa ANTES de ler o conteúdo: a resposta pode vir vazia.
+    if resp.stop_reason == "refusal":
+        raise RecusaDoModelo(f"O modelo {modelo} recusou a solicitação.")
+
+    texto = "".join(b.text for b in resp.content if b.type == "text")
+    uso = resp.usage
+    entrada = uso.input_tokens
+    saida = uso.output_tokens
+    cache_leitura = uso.cache_read_input_tokens or 0
+    cache_escrita = uso.cache_creation_input_tokens or 0
+
+    return ResultadoLLM(
+        texto=texto,
+        modelo=modelo,
+        tokens_entrada=entrada,
+        tokens_saida=saida,
+        tokens_cache_leitura=cache_leitura,
+        tokens_cache_escrita=cache_escrita,
+        latencia_s=latencia,
+        custo_usd=custo_usd(modelo, entrada, saida, cache_leitura, cache_escrita),
+        stop_reason=resp.stop_reason or "",
+        parsed=getattr(resp, "parsed_output", None) if formato is not None else None,
+        bruto=resp,
+    )
+</code></pre></figure>
+<p>Decisões de projeto que você deve saber justificar:</p>
+<ul>
+  <li><strong><code>get_client()</code> com cache</strong> cria um cliente por processo. O SDK já faz retry com backoff em erros transitórios (padrão de 2 tentativas, configurável por <code>max_retries</code>), então <strong>não existe laço de retry próprio</strong> neste código. O que se ajusta é <code>max_retries</code> e <code>timeout</code>.</li>
+  <li><strong>Recusa antes do conteúdo:</strong> o <code>stop_reason</code> é verificado antes de qualquer leitura de <code>content</code>.</li>
+  <li><strong><code>or 0</code> nos campos de cache:</strong> a API pode devolver <code>None</code> quando não há cache, e a conta não pode quebrar por isso.</li>
+  <li><strong><code>effort</code> e <code>formato</code> opcionais:</strong> <code>effort</code> vira <code>output_config</code>; <code>formato</code> (uma classe Pydantic) troca <code>create</code> por <code>parse</code> e preenche <code>parsed</code>. Você usa isso amanhã.</li>
+  <li><strong>Sem <code>temperature</code>, sem prefill, sem <code>tool_choice</code> forçado:</strong> nada disso existe nos modelos atuais.</li>
+  <li><strong><code>KeyError</code> para modelo sem preço:</strong> falhar alto é melhor do que subestimar custo em silêncio.</li>
+</ul>
+
+<h3>Exemplo 6: contar tokens (PT vs EN) sem gerar resposta</h3>
+<figure class="codigo" data-arquivo="scripts/dia01_tokens.py"><pre><code class="language-python">"""Dia 1: contar tokens de um texto SEM gerar resposta.
+
+Serve para estimar custo antes de gastar e para ver, com números, que o idioma
+e o tipo de texto mudam a contagem.
+
+Rode com:  uv run python scripts/dia01_tokens.py
+"""
+from assistente.config import MODELO_GRANDE, MODELO_PEQUENO
+from assistente.llm import get_client
+
+# Pares equivalentes em PT e EN, mais um trecho de SQL (igual nos dois idiomas).
+TEXTOS = {
+    "pergunta PT": "Qual foi a receita líquida do último trimestre por categoria de produto?",
+    "pergunta EN": "What was the net revenue of the last quarter by product category?",
+    "definição PT": (
+        "Receita líquida é a soma do valor dos itens vendidos, descontadas as devoluções "
+        "e excluídos os pedidos cancelados."
+    ),
+    "definição EN": (
+        "Net revenue is the sum of the value of the items sold, minus returns, "
+        "excluding cancelled orders."
+    ),
+    "SQL": (
+        "SELECT category, SUM(sale_price) AS receita FROM order_items "
+        "WHERE status NOT IN ('Cancelled', 'Returned') GROUP BY category"
+    ),
+}
+
+
+def contar_tokens(texto: str, modelo: str) -&gt; int:
+    """Pergunta à API quantos tokens `texto` ocupa como mensagem de usuário."""
+    resp = get_client().messages.count_tokens(
+        model=modelo,
+        messages=[{"role": "user", "content": texto}],
+    )
+    return resp.input_tokens
+
+
+def main() -&gt; None:
+    modelos = [MODELO_PEQUENO, MODELO_GRANDE]
+    cabecalho = f"{'texto':14} {'caracteres':&gt;10}" + "".join(f" {m:&gt;18}" for m in modelos)
+    print(cabecalho)
+    for rotulo, texto in TEXTOS.items():
+        contagens = [contar_tokens(texto, m) for m in modelos]
+        print(f"{rotulo:14} {len(texto):&gt;10}" + "".join(f" {c:&gt;18}" for c in contagens))
+    print()
+    print("Há uma pequena sobrecarga fixa por mensagem: compare as diferenças entre linhas,")
+    print("não os valores absolutos. O mesmo texto pode render contagens diferentes por modelo.")
+
+
+if __name__ == "__main__":
+    main()
+</code></pre></figure>
+<p><strong>Formato da saída</strong> (valores ilustrativos: os seus dependem do modelo e da data, e é justamente isso que você vai observar):</p>
+<figure class="codigo"><pre><code class="language-text">texto          caracteres   claude-haiku-5-5    claude-opus-5-5
+pergunta PT            72                 ...                ...
+pergunta EN            65                 ...                ...
+definição PT          114                 ...                ...
+definição EN           97                 ...                ...
+SQL                   124                 ...                ...
+</code></pre></figure>
+</section>
+
+<!-- ============ PRÁTICA ============ -->
+<section class="secao" id="pratica">
+<h2>Prática guiada</h2>
+<p>Siga na ordem. Todos os comandos são para o PowerShell, na raiz do projeto, e cada passo diz como verificar o resultado. Marque o passo quando o resultado esperado aparecer.</p>
+
+<h3>Parte A: Setup do repositório (1h)</h3>
+<p>O pré-voo (instalar Python, uv, Git, Docker Desktop, gcloud, criar conta no Console com limite de gastos e o projeto GCP com alerta de orçamento) está em <a href="setup.html">setup.html</a>. Aqui você cria o repositório e o projeto Python.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t1" data-progress> <strong>Passo 1: confira o ambiente.</strong> Rode os comandos abaixo. Resultado esperado: cada um imprime uma versão (Python 3.12.x; a versão do uv, git, docker e gcloud variam). Se algum falhar, volte ao <a href="setup.html">setup.html</a>.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">python --version
+uv --version
+git --version
+docker --version
+gcloud --version
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t2" data-progress> <strong>Passo 2: crie o projeto com <code>uv init</code>.</strong> Escolha uma pasta de projetos sua, <strong>fora da pasta <code>estudo/</code></strong>. Resultado esperado: <code>Initialized project assistente-analitico-ia</code> e uma pasta com <code>pyproject.toml</code>, <code>.python-version</code>, <code>src\</code> e um repositório <code>.git</code>.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">mkdir assistente-analitico-ia
+cd assistente-analitico-ia
+uv init --package --python 3.12 --author-from none --name assistente-analitico-ia .
+</code></pre></figure>
+<p><code>--package</code> cria um projeto instalável com layout <code>src/</code>; <code>--author-from none</code> evita gravar seu nome e e-mail do Git no <code>pyproject.toml</code>.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t3" data-progress> <strong>Passo 3: ajuste o pacote para se chamar <code>assistente</code>.</strong> O uv nomeia o pacote como <code>assistente_analitico_ia</code> (o nome do projeto com hífens trocados por sublinhados). Queremos um pacote curto, <code>assistente</code>. Renomeie a pasta e esvazie o <code>__init__.py</code> (o uv gera uma função <code>main</code> de exemplo que não usaremos).</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">Rename-Item src\assistente_analitico_ia assistente
+Clear-Content src\assistente\__init__.py
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t4" data-progress> <strong>Passo 4: edite o <code>pyproject.toml</code> no VS Code.</strong> Apague a seção <code>[project.scripts]</code> (apontava para a função que removemos), acrescente <code>[tool.uv.build-backend]</code> com <code>module-name = "assistente"</code> e a seção do pytest. Mantenha a linha <code>requires</code> do <code>[build-system]</code> <strong>exatamente como o seu uv gerou</strong> (a versão do <code>uv_build</code> acompanha a do seu uv). Resultado esperado: <code>uv run python -c "import assistente; print(assistente.__file__)"</code> imprime um caminho dentro de <code>src\assistente</code>.</label></li>
+</ul>
+<p>Estado do arquivo ao fim do passo 5 (as dependências entram pelo <code>uv add</code>; as versões do seu arquivo serão as vigentes na sua data):</p>
+<figure class="codigo" data-arquivo="pyproject.toml"><pre><code class="language-toml">[project]
+name = "assistente-analitico-ia"
+version = "0.1.0"
+description = "Assistente analitico com IA sobre o BigQuery"
+readme = "README.md"
+requires-python = "&gt;=3.12"
+dependencies = [
+    "anthropic&gt;=2.17.0",
+    "pydantic&gt;=2.14.4",
+    "python-dotenv&gt;=1.2.4",
+]
+
+[build-system]
+requires = ["uv_build&gt;=0.13.13,&lt;0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "assistente"
+
+[dependency-groups]
+dev = [
+    "pytest&gt;=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "scripts"]
+</code></pre></figure>
+<p>Por que isso funciona, e por que duas linhas merecem atenção:</p>
+<ul>
+  <li><strong><code>module-name = "assistente"</code></strong> diz ao backend de build (<code>uv_build</code>, o que o uv gerou) que o pacote importável é <code>assistente</code>, não o nome derivado do projeto. Sem isso, o build procura <code>src/assistente_analitico_ia</code> e falha.</li>
+  <li><strong><code>uv run</code> instala o projeto em modo editável</strong> no <code>.venv</code>: por isso <code>import assistente</code> funciona de qualquer pasta e <code>python -m assistente.agente_sql</code> será resolvido.</li>
+  <li><strong><code>pythonpath = [".", "scripts"]</code></strong> no pytest faz o <code>pytest</code> enxergar o pacote <code>evals/</code> da raiz (Dia 4) e importar os scripts pelo nome nos testes. Fora do pytest, <code>python -m evals.rodar_evals</code> funciona porque o <code>-m</code> coloca o diretório atual no caminho de busca: <strong>sempre rode da raiz do projeto</strong>. O <code>evals/</code> precisa de um <code>__init__.py</code> (você o cria no Dia 4).</li>
+</ul>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t5" data-progress> <strong>Passo 5: instale as dependências do Dia 1.</strong> Resultado esperado: o uv lista os pacotes instalados e cria o <code>uv.lock</code>. Verifique com o segundo comando: imprime a versão do SDK (2.x).</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv add anthropic python-dotenv pydantic
+uv add --dev pytest
+uv run python -c "import anthropic, pydantic, dotenv; print('anthropic', anthropic.__version__)"
+</code></pre></figure>
+<p><code>uv add</code> grava a dependência no <code>pyproject.toml</code> e no <code>uv.lock</code>. As versões que aparecem no seu arquivo serão as vigentes na sua data. O <code>uv.lock</code> <strong>vai para o Git</strong>: é ele que torna o build reprodutível (e é o que o Docker usa amanhã).</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t6" data-progress> <strong>Passo 6: crie <code>.gitignore</code>, <code>.env.example</code> e <code>.env</code>.</strong> Use o VS Code (evita o problema do Windows que cria <code>.env.txt</code>). Em <code>.env</code>, cole sua chave; ele nunca vai para o Git. Resultado esperado: <code>git check-ignore -v .env</code> mostra a regra do <code>.gitignore</code> que o ignora.</label></li>
+</ul>
+<figure class="codigo" data-arquivo=".gitignore"><pre><code class="language-text"># Segredos: nunca versionar
+.env
+*.pem
+credenciais*.json
+service-account*.json
+
+# Python e ambiente virtual
+.venv/
+__pycache__/
+*.py[oc]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Dados e saídas geradas localmente
+logs/
+data/
+evals/resultados/
+
+# Editor e sistema
+.vscode/
+.DS_Store
+Thumbs.db
+</code></pre></figure>
+<figure class="codigo" data-arquivo=".env.example"><pre><code class="language-text"># Copie este arquivo para .env e preencha. O .env NUNCA vai para o Git.
+ANTHROPIC_API_KEY=cole_sua_chave_aqui
+GCP_PROJECT=seu-projeto-gcp
+# Limite de bytes lidos por consulta no BigQuery (1 GB = 1000000000)
+BQ_MAX_BYTES=1000000000
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-powershell">Copy-Item .env.example .env
+# edite o .env no VS Code: cole a chave da API e o ID do seu projeto GCP
+git check-ignore -v .env
+</code></pre></figure>
+<aside class="callout perigo"><strong class="callout-titulo">Segurança: o .env não pode ir para o Git</strong>
+<p>Uma chave de API enviada para um repositório (mesmo privado e mesmo apagada depois) deve ser considerada vazada: o histórico do Git guarda tudo. Crie o <code>.gitignore</code> <strong>antes</strong> do primeiro <code>git add</code>. Se errar, revogue a chave no Console e gere outra.</p></aside>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t7" data-progress> <strong>Passo 7: chave de API com limite e credenciais do Google.</strong> Crie a chave em <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com/settings/keys</a> (o limite de gastos está no setup) e cole em <code>ANTHROPIC_API_KEY</code>. Depois autentique no Google. Resultado esperado: <code>gcloud config get-value project</code> imprime o ID do seu projeto.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">gcloud auth application-default login
+gcloud config set project SEU_PROJETO_GCP
+gcloud config get-value project
+</code></pre></figure>
+<aside class="callout info"><strong class="callout-titulo">Autenticação da API no Windows</strong>
+<p>Quem tem a CLI <code>ant</code> pode usar <code>ant auth login</code>. No Windows nativo, o caminho prático é a chave em <code>.env</code>, e é o que o curso usa. As credenciais do Google (<code>application-default</code>) só serão usadas a partir do Dia 3, mas faça agora para não travar depois.</p></aside>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t8" data-progress> <strong>Passo 8: primeiro commit.</strong> Resultado esperado: <code>git status</code> <strong>não</strong> lista <code>.env</code>, e o commit é criado.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">git add -A
+git status
+git commit -m "dia 01: esqueleto do projeto (uv, src/assistente, .gitignore)"
+# opcional: crie um repositório vazio no GitHub e envie
+# git remote add origin https://github.com/SEU_USUARIO/assistente-analitico-ia.git
+# git push -u origin HEAD
+</code></pre></figure>
+
+<h3>Parte B: configuração e a função que chama o modelo (45 min)</h3>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t9" data-progress> <strong>Passo 9: crie <code>src/assistente/config.py</code></strong> com o código do Exemplo 4. Resultado esperado: o comando abaixo imprime o seu projeto GCP e os três IDs de modelo com preço.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -c "from assistente.config import GCP_PROJECT, PRECOS; print(GCP_PROJECT, list(PRECOS))"
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t10" data-progress> <strong>Passo 10: crie <code>src/assistente/llm.py</code> e <code>tests/test_llm.py</code>.</strong> O teste usa um cliente falso: nenhuma chamada de rede, nenhum custo. Resultado esperado: <code>6 passed</code>.</label></li>
+</ul>
+<figure class="codigo" data-arquivo="tests/test_llm.py"><pre><code class="language-python">"""Testes do llm.py SEM rede: um cliente falso no lugar do SDK."""
+from types import SimpleNamespace
+
+import pytest
+from pydantic import BaseModel
+
+from assistente import llm
+from assistente.config import MODELO_GRANDE, MODELO_PEQUENO
+
+
+def test_custo_sem_cache():
+    # 1.000 tokens de entrada a US$ 4/M + 500 de saída a US$ 20/M = 0,004 + 0,010
+    assert llm.custo_usd(MODELO_GRANDE, 1000, 500) == pytest.approx(0.014)
+
+
+def test_custo_com_cache():
+    # 500 novos + 1.500 lidos do cache + 100 escritos no cache + 500 de saída (Opus 5.5)
+    esperado = (500 * 4.00 + 500 * 20.00 + 1500 * 0.20 + 100 * 1.25 * 4.00) / 1_000_000
+    assert llm.custo_usd(MODELO_GRANDE, 500, 500, 1500, 100) == pytest.approx(esperado)
+
+
+def test_modelo_desconhecido_falha_alto():
+    with pytest.raises(KeyError):
+        llm.custo_usd("modelo-que-nao-existe", 1, 1)
+
+
+def _resposta(texto="olá", stop_reason="end_turn", parsed=None):
+    """Imita o objeto que o SDK devolve (só os campos que o llm.py lê)."""
+    uso = SimpleNamespace(
+        input_tokens=100, output_tokens=50,
+        cache_read_input_tokens=None, cache_creation_input_tokens=None,
+    )
+    blocos = [SimpleNamespace(type="text", text=texto)] if texto else []
+    return SimpleNamespace(content=blocos, usage=uso, stop_reason=stop_reason, parsed_output=parsed)
+
+
+class ClienteFalso:
+    """Guarda os argumentos recebidos para o teste inspecionar."""
+
+    def __init__(self, resposta):
+        self.resposta = resposta
+        self.chamadas = []
+        self.messages = SimpleNamespace(create=self._criar, parse=self._criar)
+
+    def _criar(self, **kwargs):
+        self.chamadas.append(kwargs)
+        return self.resposta
+
+
+@pytest.fixture
+def cliente(monkeypatch):
+    falso = ClienteFalso(_resposta())
+    monkeypatch.setattr(llm, "get_client", lambda: falso)
+    return falso
+
+
+def test_chamar_llm_mede_uso_e_nao_envia_temperature(cliente):
+    r = llm.chamar_llm("oi", modelo=MODELO_PEQUENO, system="seja breve", effort="low")
+    assert r.texto == "olá"
+    assert (r.tokens_entrada, r.tokens_saida) == (100, 50)
+    assert r.tokens_cache_leitura == 0 and r.tokens_cache_escrita == 0  # None virou 0
+    assert r.custo_usd == pytest.approx(llm.custo_usd(MODELO_PEQUENO, 100, 50))
+    enviado = cliente.chamadas[0]
+    assert enviado["output_config"] == {"effort": "low"}
+    assert enviado["system"] == "seja breve"
+    assert "temperature" not in enviado
+
+
+def test_recusa_vira_excecao(monkeypatch):
+    falso = ClienteFalso(_resposta(texto="", stop_reason="refusal"))
+    monkeypatch.setattr(llm, "get_client", lambda: falso)
+    with pytest.raises(llm.RecusaDoModelo):
+        llm.chamar_llm("pedido recusado")
+
+
+def test_formato_usa_parse_e_preenche_parsed(monkeypatch):
+    class Saida(BaseModel):
+        metrica: str
+
+    falso = ClienteFalso(_resposta(texto='{"metrica":"receita"}', parsed=Saida(metrica="receita")))
+    monkeypatch.setattr(llm, "get_client", lambda: falso)
+    r = llm.chamar_llm("qual métrica?", formato=Saida)
+    assert r.parsed == Saida(metrica="receita")
+    assert falso.chamadas[0]["output_format"] is Saida
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-powershell">uv run pytest -q
+</code></pre></figure>
+<p>Observe o padrão que você vai repetir por 14 dias: o <code>monkeypatch</code> troca <code>get_client</code> por um objeto que devolve respostas prontas. O teste confere o cálculo de custo, o tratamento de <code>None</code> no cache, o <code>RecusaDoModelo</code>, o uso de <code>parse</code> com <code>formato</code> e, importante, que <strong>nenhum <code>temperature</code> é enviado</strong>.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t11" data-progress> <strong>Passo 11: a primeira chamada real.</strong> Resultado esperado: uma frase de resposta, os tokens e um custo na casa de milésimos de centavo. Se aparecer <code>TypeError: Could not resolve authentication method</code>, o <code>.env</code> não foi lido (veja as armadilhas).</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python -c "from assistente.llm import chamar_llm; r = chamar_llm('Diga ola em uma frase.', modelo='claude-haiku-5-5', max_tokens=500); print(r.texto); print(r.tokens_entrada, r.tokens_saida, round(r.latencia_s, 2), 's', f'USD {r.custo_usd:.6f}')"
+</code></pre></figure>
+
+<h3>Parte C: simulação, tokens e experimentos (45 min)</h3>
+<aside class="callout aviso"><strong class="callout-titulo">O exercício das 3 temperaturas não existe mais</strong>
+<p>O plano original pedia para rodar a mesma tarefa com 3 temperaturas. Nos modelos atuais o parâmetro é rejeitado pela API. Em vez disso: (1) você viu o mecanismo na simulação; (2) repete a mesma pergunta para medir a variação natural; (3) compara <code>effort</code>; (4) compara modelos.</p></aside>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t12" data-progress> <strong>Passo 12: rode a simulação de temperatura</strong> e anote o que muda entre T=0,2 e T=3,0. Resultado esperado: a saída do Exemplo 1.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python scripts/dia01_softmax.py
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t13" data-progress> <strong>Passo 13: crie e rode o script de contagem de tokens</strong> (Exemplo 6). Anote quanto a versão em português excedeu a em inglês, em cada modelo.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python scripts/dia01_tokens.py
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t14" data-progress> <strong>Passo 14: crie <code>scripts/dia01_experimentos.py</code></strong> (código abaixo), leia o código inteiro antes de rodar e responda: o que é o "teto teórico"? Por que o experimento 2 usa gabarito? Resultado esperado: o script roda <code>--help</code> sem erro.</label></li>
+</ul>
+<figure class="codigo" data-arquivo="scripts/dia01_experimentos.py"><pre><code class="language-python">"""Dia 1: três experimentos para ver, com números, variação, effort e escolha de modelo.
+
+  1) a MESMA pergunta N vezes  -&gt; variação do texto, tokens, latência e custo;
+  2) effort "low" vs "high"    -&gt; tokens, latência, custo e acerto em problemas com gabarito;
+  3) modelo grande vs pequeno  -&gt; acerto e custo numa tarefa de classificação.
+
+CUSTA DINHEIRO (centavos). O script mostra o teto teórico de gasto e pede confirmação.
+
+Uso:
+  uv run python scripts/dia01_experimentos.py --experimento 1
+  uv run python scripts/dia01_experimentos.py --experimento todos --sim
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import statistics
+import sys
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+import anthropic
+
+from assistente.config import MODELO_GRANDE, MODELO_PEQUENO, PRECOS
+from assistente.llm import RecusaDoModelo, chamar_llm
+
+LOG = Path(__file__).resolve().parents[1] / "logs" / "dia01_experimentos.jsonl"
+
+
+@dataclass(frozen=True)
+class Chamada:
+    """Uma chamada planejada. `esperado` é o gabarito (None = sem gabarito)."""
+
+    experimento: str
+    variante: str
+    prompt: str
+    modelo: str
+    effort: str | None
+    max_tokens: int
+    esperado: str | None = None
+
+
+# --- Dados dos experimentos -------------------------------------------------------------
+
+PERGUNTA_CRIATIVA = (
+    "Sugira três nomes curtos para um dashboard que acompanha a receita diária "
+    "de um e-commerce. Responda só com os nomes, um por linha."
+)
+
+# (enunciado, resposta esperada). Calcule você mesmo antes de rodar.
+PROBLEMAS = [
+    (
+        "Pedido 1: 2 itens de R$ 50,00 e 1 item de R$ 30,00; um dos itens de R$ 50,00 foi devolvido.\n"
+        "Pedido 2: 3 itens de R$ 20,00; o pedido foi cancelado.\n"
+        "Pedido 3: 1 item de R$ 100,00 com 10% de desconto e 1 item de R$ 40,00.\n"
+        "Receita líquida = soma dos itens dos pedidos NÃO cancelados, já com desconto, "
+        "menos os itens devolvidos. Qual é a receita líquida total?",
+        "210",
+    ),
+    (
+        "Hoje é quarta-feira, 9 de dezembro de 2026. Considere trimestres de calendário "
+        "(jan-mar, abr-jun, jul-set, out-dez). Quantos dias tem o último trimestre FECHADO?",
+        "92",
+    ),
+]
+SUFIXO_PROBLEMA = "\n\nResponda apenas no formato: RESPOSTA: &lt;número&gt;"
+
+METRICAS = ["receita", "pedidos", "ticket_medio", "clientes_ativos", "itens_vendidos"]
+CLASSIFICACAO = [
+    ("Quanto vendemos em outubro?", "receita"),
+    ("Quantos pedidos tivemos ontem?", "pedidos"),
+    ("Qual o valor médio gasto por pedido?", "ticket_medio"),
+    ("Quantos clientes compraram este mês?", "clientes_ativos"),
+    ("Quantas unidades de tênis saíram?", "itens_vendidos"),
+    ("Quanto faturamos com a categoria Jeans?", "receita"),
+    ("Qual foi o gasto médio por compra no Brasil?", "ticket_medio"),
+    ("Quantas pessoas diferentes compraram na semana passada?", "clientes_ativos"),
+]
+
+
+def prompt_classificacao(pergunta: str) -&gt; str:
+    opcoes = ", ".join(METRICAS)
+    return (
+        f"Classifique a pergunta de negócio em UMA métrica: {opcoes}.\n"
+        f"Responda só com o nome da métrica, sem pontuação.\n\nPergunta: {pergunta}"
+    )
+
+
+# --- Planejamento e controle de custo ---------------------------------------------------
+
+
+def montar_plano(experimentos: list[str], repeticoes: int) -&gt; list[Chamada]:
+    plano: list[Chamada] = []
+    if "1" in experimentos:
+        for _ in range(repeticoes):
+            plano.append(Chamada("1", "mesma pergunta", PERGUNTA_CRIATIVA, MODELO_PEQUENO, None, 1500))
+    if "2" in experimentos:
+        for effort in ("low", "high"):
+            for enunciado, esperado in PROBLEMAS:
+                for _ in range(max(1, repeticoes // 2)):
+                    plano.append(
+                        Chamada("2", f"effort={effort}", enunciado + SUFIXO_PROBLEMA,
+                                MODELO_GRANDE, effort, 3000, esperado)
+                    )
+    if "3" in experimentos:
+        for modelo in (MODELO_PEQUENO, MODELO_GRANDE):
+            for pergunta, esperado in CLASSIFICACAO:
+                plano.append(
+                    Chamada("3", modelo, prompt_classificacao(pergunta), modelo, None, 1000, esperado)
+                )
+    return plano
+
+
+def teto_usd(plano: list[Chamada]) -&gt; float:
+    """Pior caso: entrada estimada (1 token por 3 caracteres) + TODO o max_tokens como saída."""
+    total = 0.0
+    for c in plano:
+        p = PRECOS[c.modelo]
+        entrada = len(c.prompt) / 3 + 50
+        total += (entrada * p["entrada"] + c.max_tokens * p["saida"]) / 1_000_000
+    return total
+
+
+# --- Execução e avaliação ---------------------------------------------------------------
+
+
+def acertou(c: Chamada, texto: str) -&gt; bool | None:
+    """Compara a resposta com o gabarito. Experimento 1 não tem gabarito."""
+    if c.esperado is None:
+        return None
+    if c.experimento == "2":
+        achado = re.search(r"RESPOSTA:\s*(?:R\$)?\s*([\d.,]+)", texto)
+        if not achado:
+            return False
+        numero = achado.group(1).rstrip(".,").replace(".", "").replace(",", ".")
+        try:
+            return float(numero) == float(c.esperado)
+        except ValueError:
+            return False
+    return texto.strip().lower().strip(".`'\"") == c.esperado
+
+
+def executar(plano: list[Chamada]) -&gt; list[dict]:
+    registros = []
+    for i, c in enumerate(plano, start=1):
+        print(f"[{i}/{len(plano)}] exp {c.experimento} · {c.variante}", flush=True)
+        try:
+            r = chamar_llm(c.prompt, modelo=c.modelo, effort=c.effort, max_tokens=c.max_tokens)
+        except RecusaDoModelo:
+            registros.append({"experimento": c.experimento, "variante": c.variante, "modelo": c.modelo,
+                              "texto": "[recusa]", "acertou": False if c.esperado else None,
+                              "tokens_entrada": 0, "tokens_saida": 0, "latencia_s": 0.0,
+                              "custo_usd": 0.0, "stop_reason": "refusal"})
+            continue
+        registros.append({
+            "experimento": c.experimento, "variante": c.variante, "modelo": c.modelo,
+            "effort": c.effort, "texto": r.texto, "acertou": acertou(c, r.texto),
+            "tokens_entrada": r.tokens_entrada, "tokens_saida": r.tokens_saida,
+            "latencia_s": round(r.latencia_s, 3), "custo_usd": r.custo_usd,
+            "stop_reason": r.stop_reason,
+        })
+    return registros
+
+
+# --- Relatório --------------------------------------------------------------------------
+
+
+def tabela_markdown(registros: list[dict]) -&gt; str:
+    """Agrupa por (experimento, variante) e devolve uma tabela Markdown para colar no DIARIO.md."""
+    grupos: dict[tuple[str, str], list[dict]] = {}
+    for r in registros:
+        grupos.setdefault((r["experimento"], r["variante"]), []).append(r)
+
+    linhas = [
+        "| exp | variante | n | tokens entrada | tokens saída | latência média (s) | "
+        "custo total (US$) | custo por 1.000 (US$) | acerto | truncadas |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for (exp, variante), rs in grupos.items():
+        n = len(rs)
+        com_gabarito = [r["acertou"] for r in rs if r["acertou"] is not None]
+        acerto = f"{sum(com_gabarito)}/{len(com_gabarito)}" if com_gabarito else "-"
+        custo_medio = statistics.mean(r["custo_usd"] for r in rs)
+        truncadas = sum(r["stop_reason"] == "max_tokens" for r in rs)
+        linhas.append(
+            f"| {exp} | {variante} | {n} "
+            f"| {statistics.mean(r['tokens_entrada'] for r in rs):.0f} "
+            f"| {statistics.mean(r['tokens_saida'] for r in rs):.0f} "
+            f"| {statistics.mean(r['latencia_s'] for r in rs):.2f} "
+            f"| {sum(r['custo_usd'] for r in rs):.4f} | {custo_medio * 1000:.2f} "
+            f"| {acerto} | {truncadas} |"
+        )
+    return "\n".join(linhas)
+
+
+def mostrar_variacao(registros: list[dict]) -&gt; None:
+    """Experimento 1: mostra cada resposta e quantas são distintas."""
+    textos = [r["texto"].strip() for r in registros if r["experimento"] == "1"]
+    if not textos:
+        return
+    print("\nExperimento 1: respostas da MESMA pergunta")
+    for i, t in enumerate(textos, start=1):
+        print(f"  {i}. {' | '.join(t.splitlines())}")
+    print(f"  -&gt; {len(set(textos))} respostas distintas em {len(textos)} chamadas")
+
+
+def salvar_log(registros: list[dict]) -&gt; None:
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    carimbo = datetime.now().isoformat(timespec="seconds")
+    with LOG.open("a", encoding="utf-8") as f:
+        for r in registros:
+            f.write(json.dumps({"quando": carimbo, **r}, ensure_ascii=False) + "\n")
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    ap = argparse.ArgumentParser(description="Experimentos do Dia 1 (gastam centavos de API).")
+    ap.add_argument("--experimento", choices=["1", "2", "3", "todos"], default="1")
+    ap.add_argument("--repeticoes", type=int, default=5, help="chamadas do exp. 1; o exp. 2 usa a metade")
+    ap.add_argument("--sim", action="store_true", help="não pedir confirmação de custo")
+    args = ap.parse_args(argv)
+
+    experimentos = ["1", "2", "3"] if args.experimento == "todos" else [args.experimento]
+    plano = montar_plano(experimentos, args.repeticoes)
+    print(f"Chamadas planejadas: {len(plano)} | teto teórico de custo: US$ {teto_usd(plano):.2f}")
+    print("(o custo real costuma ser uma fração disso; o teto assume todo o max_tokens gasto)")
+    if not args.sim and input("Continuar? [s/N] ").strip().lower() != "s":
+        print("Cancelado.")
+        return 1
+
+    try:
+        registros = executar(plano)
+    except anthropic.AuthenticationError:
+        print("Chave de API ausente ou inválida. Confira ANTHROPIC_API_KEY no .env.", file=sys.stderr)
+        return 2
+    except anthropic.APIError as erro:
+        print(f"Erro da API: {erro}", file=sys.stderr)
+        return 2
+
+    salvar_log(registros)
+    mostrar_variacao(registros)
+    print("\n" + tabela_markdown(registros))
+    print(f"\nTotal gasto: US$ {sum(r['custo_usd'] for r in registros):.4f} | log em {LOG}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+</code></pre></figure>
+<aside class="callout custo"><strong class="callout-titulo">Custo dos experimentos</strong>
+<p>Com todos os experimentos, o script planeja 29 chamadas e mostra um teto teórico de cerca de US$ 0,66 (pior caso, com todo o <code>max_tokens</code> gasto). O gasto real costuma ser uma fração disso: poucos centavos a algumas dezenas de centavos, quase tudo do experimento 2 (Opus com <code>effort</code> alto). Você confirma antes de começar e o log fica em <code>logs/dia01_experimentos.jsonl</code>.</p></aside>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t15" data-progress> <strong>Passo 15: experimento 1, a mesma pergunta 5 vezes</strong> (modelo pequeno). Resultado esperado: as 5 respostas impressas e a linha "N respostas distintas em 5 chamadas". Anote N.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python scripts/dia01_experimentos.py --experimento 1
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t16" data-progress> <strong>Passo 16: experimentos 2 e 3</strong> (effort baixo vs alto no modelo grande; modelo pequeno vs grande na classificação). Resultado esperado: uma tabela Markdown por experimento, com tokens, latência, custo e acerto.</label></li>
+</ul>
+<figure class="codigo"><pre><code class="language-powershell">uv run python scripts/dia01_experimentos.py --experimento 2
+uv run python scripts/dia01_experimentos.py --experimento 3
+</code></pre></figure>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t17" data-progress> <strong>Passo 17: preencha a tabela de resultados</strong> abaixo (no <code>DIARIO.md</code>) e responda às três perguntas que seguem a tabela.</label></li>
+</ul>
+<table>
+<thead><tr><th>Experimento</th><th>Variante</th><th>Tokens de entrada</th><th>Tokens de saída</th><th>Latência média (s)</th><th>Custo por 1.000 chamadas (US$)</th><th>Acerto</th><th>Observação</th></tr></thead>
+<tbody>
+<tr><td>1. Repetição</td><td>Haiku, 5 chamadas</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>n/a</td><td>nº de respostas distintas: </td></tr>
+<tr><td>2. Effort</td><td>Opus, low</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+<tr><td>2. Effort</td><td>Opus, high</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+<tr><td>3. Modelo</td><td>Haiku</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+<tr><td>3. Modelo</td><td>Opus</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+</tbody>
+</table>
+<ol>
+  <li>Quantas respostas distintas o experimento 1 produziu, e o que isso diz sobre usar o texto livre do modelo como entrada de outro sistema?</li>
+  <li><code>effort="high"</code> melhorou o acerto o suficiente para justificar o aumento de tokens, latência e custo? Em que tipo de tarefa você esperaria diferença maior?</li>
+  <li>O Haiku bastou na classificação? Qual a razão entre o custo por 1.000 chamadas do Opus e o do Haiku? Que tarefas do seu projeto caberiam no pequeno?</li>
+</ol>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-t18" data-progress> <strong>Passo 18: estime o custo de 1.000 chamadas do seu assistente</strong> usando os tokens médios que você mediu (função <code>custo_usd</code>), com e sem cache, e escreva o resultado no <code>DIARIO.md</code>.</label></li>
+  <li><label><input type="checkbox" id="d01-t19" data-progress> <strong>Passo 19: rode os testes finais e faça o commit do dia.</strong> Crie também o <code>tests/test_dia01.py</code> (abaixo). Resultado esperado: <code>10 passed</code>.</label></li>
+</ul>
+<figure class="codigo" data-arquivo="tests/test_dia01.py"><pre><code class="language-python">"""Testes das funções puras dos scripts do Dia 1 (sem rede, sem custo).
+
+`pythonpath = [".", "scripts"]` no pyproject permite importar os scripts pelo nome.
+"""
+import math
+
+import dia01_experimentos as exp
+import dia01_softmax as sm
+from assistente.config import MODELO_GRANDE
+
+
+def test_softmax_soma_um_e_preserva_a_ordem():
+    probs = sm.softmax([2.0, 1.0, 0.0], temperatura=1.0)
+    assert math.isclose(sum(probs), 1.0)
+    assert probs[0] &gt; probs[1] &gt; probs[2]
+
+
+def test_temperatura_baixa_concentra_e_alta_espalha():
+    logits = [2.0, 1.0, 0.0]
+    assert sm.softmax(logits, 0.1)[0] &gt; sm.softmax(logits, 1.0)[0] &gt; sm.softmax(logits, 5.0)[0]
+    assert sm.entropia_bits(sm.softmax(logits, 0.1)) &lt; sm.entropia_bits(sm.softmax(logits, 5.0))
+
+
+def test_acerto_do_experimento_2_aceita_formatos_brasileiros():
+    c = exp.Chamada("2", "x", "p", MODELO_GRANDE, None, 100, "210")
+    assert exp.acertou(c, "RESPOSTA: 210")
+    assert exp.acertou(c, "RESPOSTA: R$ 210,00")
+    assert not exp.acertou(c, "RESPOSTA: 1.210")
+    assert not exp.acertou(c, "acho que é 210")  # sem o formato pedido, conta como erro
+
+
+def test_teto_de_custo_cobre_o_pior_caso():
+    plano = exp.montar_plano(["1"], repeticoes=5)
+    assert len(plano) == 5
+    assert exp.teto_usd(plano) &gt; 0
+</code></pre></figure>
+<figure class="codigo"><pre><code class="language-powershell">uv run pytest -q
+</code></pre></figure>
+</section>
+
+<!-- ============ EXERCÍCIOS ============ -->
+<section class="secao" id="exercicios">
+<h2>Exercícios</h2>
+
+<h3>Quiz</h3>
+
+<div class="quiz" id="d01-q1">
+  <p class="pergunta">Qual afirmação sobre tokens está correta?</p>
+  <button class="opcao" type="button">Um token é sempre uma palavra inteira, então 100 palavras custam 100 tokens.</button>
+  <button class="opcao" type="button" data-correta>Tokens são pedaços de texto; cobrança e limite de contexto são medidos neles, e o mesmo texto pode render contagens diferentes conforme idioma e modelo.</button>
+  <button class="opcao" type="button">Só os tokens de saída são cobrados; a entrada é gratuita.</button>
+  <button class="opcao" type="button">A contagem de tokens é igual em qualquer modelo, então basta contar uma vez.</button>
+  <div class="explicacao">Tokens são fragmentos (palavra, parte de palavra, símbolo). Entrada e saída são cobradas, com preços diferentes. Tokenizadores variam entre modelos e idiomas, por isso a contagem deve ser feita com o modelo que você vai usar.</div>
+</div>
+
+<div class="quiz" id="d01-q2">
+  <p class="pergunta">Num chat com 10 turnos, o que o seu código precisa fazer na 11ª chamada à API?</p>
+  <button class="opcao" type="button">Enviar só a nova pergunta; o servidor lembra do resto.</button>
+  <button class="opcao" type="button">Enviar um identificador da conversa e a pergunta.</button>
+  <button class="opcao" type="button">Nada; o modelo guarda a conversa enquanto a chave de API for a mesma.</button>
+  <button class="opcao" type="button" data-correta>Reenviar o histórico relevante junto com a pergunta nova, pagando por ele de novo (a menos que o cache reaproveite o prefixo).</button>
+  <div class="explicacao">A API é sem estado. A "memória" do chat é o seu código reenviando o histórico. Por isso o custo de uma conversa cresce a cada turno e por isso existe o prompt caching.</div>
+</div>
+
+<div class="quiz" id="d01-q3">
+  <p class="pergunta">Um colega propõe fixar <code>temperature=0</code> para a resposta ser sempre idêntica. Qual é o problema?</p>
+  <button class="opcao" type="button" data-correta>Nos modelos Claude atuais o parâmetro nem é aceito (a API responde 400), e mesmo onde existia, temperatura 0 não garantia respostas idênticas.</button>
+  <button class="opcao" type="button">Temperatura 0 deixa o modelo mais criativo e menos preciso.</button>
+  <button class="opcao" type="button">O problema é só de custo: temperatura 0 gasta mais tokens.</button>
+  <button class="opcao" type="button">Está correto; falta apenas combinar com <code>top_p</code>.</button>
+  <div class="explicacao">Os parâmetros de amostragem foram removidos dos modelos atuais. E temperatura 0 nunca foi garantia de determinismo bit a bit. O controle hoje vem de instruções, saída estruturada, exemplos, <code>effort</code> e medição com repetição.</div>
+</div>
+
+<div class="quiz" id="d01-q4">
+  <p class="pergunta">Uma chamada ao Sonnet 5.5 usa 3.000 tokens de entrada e 400 de saída (US$ 2 por milhão na entrada, US$ 10 na saída). Qual o custo?</p>
+  <button class="opcao" type="button">US$ 0,0308</button>
+  <button class="opcao" type="button">US$ 0,0060</button>
+  <button class="opcao" type="button" data-correta>US$ 0,0100</button>
+  <button class="opcao" type="button">US$ 0,1000</button>
+  <div class="explicacao">3.000 × 2 = 6.000 e 400 × 10 = 4.000; soma 10.000 dividido por 1.000.000 dá US$ 0,01. O valor 0,0308 troca os preços de entrada e saída; 0,0060 esquece a saída; 0,1000 erra a ordem de grandeza.</div>
+</div>
+
+<div class="quiz" id="d01-q5">
+  <p class="pergunta">Com <code>effort="high"</code>, a resposta voltou sem texto e com <code>stop_reason="max_tokens"</code>. Qual a causa mais provável?</p>
+  <button class="opcao" type="button">A chave de API não tem permissão para effort alto.</button>
+  <button class="opcao" type="button" data-correta>O raciocínio consumiu o orçamento de <code>max_tokens</code> antes de o texto final ser escrito: aumente <code>max_tokens</code> ou reduza o effort.</button>
+  <button class="opcao" type="button">O modelo recusou a pergunta.</button>
+  <button class="opcao" type="button">A conexão caiu; basta repetir a chamada.</button>
+  <div class="explicacao">Tokens de raciocínio contam para <code>max_tokens</code> mesmo quando o texto do raciocínio não é devolvido. Recusa teria <code>stop_reason="refusal"</code>, e falha de conexão levantaria exceção.</div>
+</div>
+
+<div class="quiz" id="d01-q6">
+  <p class="pergunta">Qual mitigação ataca a causa de colunas inventadas em text-to-SQL?</p>
+  <button class="opcao" type="button" data-correta>Colocar o esquema real no contexto e validar o SQL com dry-run antes de executar.</button>
+  <button class="opcao" type="button">Escrever no prompt: "não alucine".</button>
+  <button class="opcao" type="button">Aumentar a temperatura para o modelo explorar mais colunas.</button>
+  <button class="opcao" type="button">Usar sempre o maior modelo, que nunca inventa nomes.</button>
+  <div class="explicacao">A causa é a lacuna de conhecimento: o modelo não conhece o seu esquema. Grounding (dar o esquema) mais verificação determinística (dry-run) resolve na origem e na saída. Pedir "não alucine" não muda o que o modelo sabe, e nenhum modelo está imune.</div>
+</div>
+
+<div class="quiz" id="d01-q7">
+  <p class="pergunta">A resposta voltou com HTTP 200 e <code>stop_reason="refusal"</code>. O que o código deve fazer?</p>
+  <button class="opcao" type="button">Ler <code>content[0].text</code> e mostrar ao usuário como resposta normal.</button>
+  <button class="opcao" type="button">Repetir a chamada em laço até funcionar.</button>
+  <button class="opcao" type="button">Ignorar: HTTP 200 significa sucesso.</button>
+  <button class="opcao" type="button" data-correta>Tratar como caso próprio (no projeto, levantar <code>RecusaDoModelo</code>), sem ler o conteúdo como resposta e sem retry cego.</button>
+  <div class="explicacao">Recusa chega como sucesso HTTP, então o SDK não levanta exceção. O conteúdo pode estar vazio, e repetir o mesmo pedido tende a produzir a mesma recusa.</div>
+</div>
+
+<div class="quiz" id="d01-q8">
+  <p class="pergunta">O que o streaming melhora?</p>
+  <button class="opcao" type="button">O tempo total até a resposta completa, que cai pela metade.</button>
+  <button class="opcao" type="button">O custo por token.</button>
+  <button class="opcao" type="button" data-correta>O tempo até o primeiro texto aparecer (TTFT percebido); tempo total e custo ficam praticamente iguais.</button>
+  <button class="opcao" type="button">A qualidade das respostas longas.</button>
+  <div class="explicacao">Streaming entrega os tokens à medida que são gerados. O usuário vê texto cedo, mas o modelo gera na mesma velocidade e você paga os mesmos tokens.</div>
+</div>
+
+<h3>Exercícios práticos</h3>
+
+<article class="exercicio" id="d01-ex1">
+  <header><span class="nivel basico">Básico</span><h4>Custo mensal de um cenário</h4><span class="tempo">20 min</span></header>
+  <p>Um assistente atende 300 perguntas por dia útil. Cada pergunta dispara 3 chamadas ao LLM, com 4.000 tokens de entrada e 600 de saída cada. Escreva <code>custo_mensal(...)</code> (22 dias úteis) usando <code>custo_usd</code> e compare os três modelos, sem cache e com 75% da entrada lida do cache.</p>
+  <ul class="criterios"><li>A função reaproveita <code>custo_usd</code>, sem repetir preços.</li><li>Imprime uma tabela com os 3 modelos e os 2 cenários.</li><li>Você consegue explicar de onde vem a diferença entre os cenários.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>A parte lida do cache sai da entrada normal: passe <code>tokens_entrada - lidos</code> como entrada e <code>lidos</code> como <code>cache_leitura</code>. Total de chamadas: perguntas × 3 × 22.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="scripts/ex1_custo_mensal.py"><pre><code class="language-python">"""Exercício 1: custo mensal de um cenário, em três modelos, com e sem cache."""
+from assistente.config import MODELO_GRANDE, MODELO_MEDIO, MODELO_PEQUENO
+from assistente.llm import custo_usd
+
+
+def custo_mensal(
+    modelo: str,
+    perguntas_por_dia: int,
+    chamadas_por_pergunta: int,
+    tokens_entrada: int,
+    tokens_saida: int,
+    fracao_cache: float = 0.0,
+    dias_uteis: int = 22,
+) -&gt; float:
+    """Custo mensal em USD. `fracao_cache` é a parte da entrada lida do cache (0 a 1)."""
+    lidos_do_cache = int(tokens_entrada * fracao_cache)
+    por_chamada = custo_usd(modelo, tokens_entrada - lidos_do_cache, tokens_saida, cache_leitura=lidos_do_cache)
+    return por_chamada * chamadas_por_pergunta * perguntas_por_dia * dias_uteis
+
+
+if __name__ == "__main__":
+    print(f"{'modelo':20} {'sem cache':&gt;12} {'75% em cache':&gt;14}")
+    for modelo in (MODELO_GRANDE, MODELO_MEDIO, MODELO_PEQUENO):
+        sem = custo_mensal(modelo, 300, 3, 4000, 600)
+        com = custo_mensal(modelo, 300, 3, 4000, 600, fracao_cache=0.75)
+        print(f"{modelo:20} {sem:&gt;12.2f} {com:&gt;14.2f}")
+</code></pre></figure>
+    <figure class="codigo"><pre><code class="language-text">modelo                  sem cache   75% em cache
+claude-opus-5-5            554.40         328.68
+claude-sonnet-5-5          277.20         164.34
+claude-haiku-5-5            13.86           8.51
+    
+</code></pre></figure>
+    <p>A entrada domina o volume (4.000 contra 600 tokens), então o cache, que reduz o preço da maior parte da entrada, corta cerca de 40% no Opus. Repare que a troca de modelo (Opus para Haiku) pesa mais do que o cache: o Haiku custa cerca de 40 vezes menos. Isso antecipa a pergunta do Dia 11: quando vale rotear para o modelo pequeno.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d01-ex1-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d01-ex2">
+  <header><span class="nivel intermediario">Intermediário</span><h4>Testes de propriedade para o custo</h4><span class="tempo">30 min</span></header>
+  <p>O <code>test_llm.py</code> testa dois valores exatos. Escreva testes de <strong>propriedade</strong>, que valem para qualquer modelo da tabela: custo zero sem tokens; saída mais cara que entrada; leitura de cache mais barata que entrada normal; escrita em cache custando 125% da entrada; e aditividade (custo da soma igual à soma dos custos). Use <code>pytest.mark.parametrize</code> sobre <code>PRECOS</code>.</p>
+  <ul class="criterios"><li>Cada propriedade roda para os 3 modelos (18 casos no total).</li><li>Teste de mutação: troque <code>1.25</code> por <code>1.0</code> no <code>llm.py</code> e confirme que um teste falha (depois desfaça).</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Compare chamadas a <code>custo_usd</code> entre si em vez de repetir a fórmula no teste: assim o teste não é uma cópia do código. Use <code>pytest.approx</code> para ponto flutuante.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="tests/test_custo_propriedades.py"><pre><code class="language-python">"""Exercício 2: testes de PROPRIEDADE do custo_usd (valem para qualquer modelo)."""
+import pytest
+
+from assistente.config import PRECOS
+from assistente.llm import custo_usd
+
+MODELOS = list(PRECOS)
+
+
+@pytest.mark.parametrize("modelo", MODELOS)
+def test_sem_tokens_nao_custa_nada(modelo):
+    assert custo_usd(modelo, 0, 0) == 0
+
+
+@pytest.mark.parametrize("modelo", MODELOS)
+def test_mais_saida_custa_mais(modelo):
+    assert custo_usd(modelo, 1000, 600) &gt; custo_usd(modelo, 1000, 500)
+
+
+@pytest.mark.parametrize("modelo", MODELOS)
+def test_saida_e_mais_cara_que_entrada(modelo):
+    assert custo_usd(modelo, 0, 1000) &gt; custo_usd(modelo, 1000, 0)
+
+
+@pytest.mark.parametrize("modelo", MODELOS)
+def test_leitura_de_cache_e_mais_barata_que_entrada_normal(modelo):
+    assert custo_usd(modelo, 0, 0, cache_leitura=1000) &lt; custo_usd(modelo, 1000, 0)
+
+
+@pytest.mark.parametrize("modelo", MODELOS)
+def test_escrita_em_cache_custa_125_por_cento_da_entrada(modelo):
+    assert custo_usd(modelo, 0, 0, cache_escrita=1000) == pytest.approx(1.25 * custo_usd(modelo, 1000, 0))
+
+
+@pytest.mark.parametrize("modelo", MODELOS)
+def test_custo_e_aditivo(modelo):
+    junto = custo_usd(modelo, 3000, 700, cache_leitura=500)
+    separado = custo_usd(modelo, 1000, 200) + custo_usd(modelo, 2000, 500, cache_leitura=500)
+    assert junto == pytest.approx(separado)
+</code></pre></figure>
+    <p>Testes de propriedade documentam <em>invariantes</em> do negócio ("cache lido é mais barato"), não exemplos. Se alguém atualizar <code>PRECOS</code> com um valor absurdo (por exemplo, leitura de cache mais cara que a entrada), um destes testes denuncia. O teste de mutação prova que a suíte detecta o bug que você acabou de injetar: um teste que nunca falha não protege nada.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d01-ex2-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d01-ex3">
+  <header><span class="nivel intermediario">Intermediário</span><h4>Amostragem top-p em Python puro</h4><span class="tempo">30 min</span></header>
+  <p>A API atual não expõe <code>top_p</code>, mas entender a técnica consolida o mecanismo de amostragem. Implemente <code>top_p(tokens, probs, p)</code>: ordene por probabilidade, mantenha os tokens mais prováveis até a soma acumulada chegar a <code>p</code> e <strong>renormalize</strong> para somar 1. Aplique ao softmax com T=1,0 do <code>dia01_softmax.py</code> com <code>p=0.8</code>.</p>
+  <ul class="criterios"><li>O primeiro token que cruza <code>p</code> ainda entra no conjunto.</li><li>As probabilidades devolvidas somam 1.</li><li>Você explica a diferença entre cortar por temperatura e cortar por top-p.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Acumule em um laço sobre a lista ordenada e pare com <code>break</code> quando <code>acumulado &gt;= p</code>. Depois divida cada probabilidade mantida pela soma das mantidas.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="scripts/ex3_top_p.py"><pre><code class="language-python">"""Exercício 3: amostragem top-p (nucleus) em Python puro, sobre o softmax do Dia 1."""
+from dia01_softmax import CANDIDATOS, softmax
+
+
+def top_p(tokens: list[str], probs: list[float], p: float = 0.9) -&gt; list[tuple[str, float]]:
+    """Mantém os tokens mais prováveis até somarem `p` e renormaliza para somar 1."""
+    ordenados = sorted(zip(tokens, probs), key=lambda par: par[1], reverse=True)
+    mantidos: list[tuple[str, float]] = []
+    acumulado = 0.0
+    for token, prob in ordenados:
+        mantidos.append((token, prob))
+        acumulado += prob
+        if acumulado &gt;= p:  # o primeiro token que cruza p ainda entra
+            break
+    soma = sum(prob for _, prob in mantidos)
+    return [(token, prob / soma) for token, prob in mantidos]
+
+
+if __name__ == "__main__":
+    tokens = list(CANDIDATOS)
+    probs = softmax(list(CANDIDATOS.values()), temperatura=1.0)
+    for token, prob in top_p(tokens, probs, p=0.8):
+        print(f"{token!r:12} {prob:6.1%}")
+</code></pre></figure>
+    <figure class="codigo"><pre><code class="language-text">' maior'      48.1%
+' de'         32.3%
+' menor'      19.6%
+    
+</code></pre></figure>
+    <p>Com T=1,0 as probabilidades são 41,4%, 27,8%, 16,8%, 8,4% e 5,6%. Os três primeiros somam 86% (passam de 80%), então os dois últimos saem e os três restantes são renormalizados. A temperatura reformata <em>toda</em> a distribuição de forma suave; o top-p corta a cauda e mantém a forma do que sobra. Em ambos o objetivo é controlar quanto o sorteio se aventura em candidatos improváveis.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d01-ex3-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d01-ex4">
+  <header><span class="nivel desafio">Desafio</span><h4>O custo de uma conversa cresce quase com o quadrado dos turnos</h4><span class="tempo">45 min</span></header>
+  <p>Simule uma conversa no Sonnet 5.5: system de 1.500 tokens, 150 tokens por pergunta do usuário e 350 por resposta. No turno k, a API recebe o system, os k-1 turnos anteriores e a nova pergunta. Escreva <code>simular_conversa(turnos, com_cache)</code> que devolve o custo total e o total de tokens de entrada enviados. Rode para 5, 20 e 50 turnos, sem e com cache. No modelo com cache, o prefixo do turno anterior é lido (preço de leitura) e só o conteúdo novo é escrito no cache (1,25 vez a entrada).</p>
+  <ul class="criterios"><li>Mostra que dobrar os turnos mais que dobra o custo sem cache.</li><li>Mostra a economia do cache em 20 e 50 turnos.</li><li>Explica por que um agente com 8 iterações sofre do mesmo efeito.</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Entrada do turno k: <code>system + (k-1)·(usuário+resposta) + usuário</code>. Com cache, o que foi lido é a entrada do turno anterior, e o escrito é a diferença para a entrada atual. Cache real tem validade curta e um mínimo de tokens por modelo: confira na documentação.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo" data-arquivo="scripts/ex4_simular_conversa.py"><pre><code class="language-python">"""Exercício 4: o custo de uma conversa cresce ~quadraticamente, e o cache amortece isso."""
+from assistente.config import MODELO_MEDIO
+from assistente.llm import custo_usd
+
+
+def simular_conversa(
+    turnos: int,
+    modelo: str = MODELO_MEDIO,
+    tokens_system: int = 1500,
+    tokens_usuario: int = 150,
+    tokens_resposta: int = 350,
+    com_cache: bool = False,
+) -&gt; tuple[float, int]:
+    """Devolve (custo total em USD, total de tokens de entrada enviados).
+
+    A API não tem memória: no turno k você reenvia o system, os k-1 turnos anteriores
+    e a nova pergunta. Com cache, o prefixo do turno anterior é LIDO (barato) e só o que
+    é novo (resposta anterior + pergunta atual) é ESCRITO no cache (1,25x a entrada).
+    """
+    custo_total, entrada_total, entrada_anterior = 0.0, 0, 0
+    for turno in range(1, turnos + 1):
+        entrada = tokens_system + (turno - 1) * (tokens_usuario + tokens_resposta) + tokens_usuario
+        if com_cache:
+            lido = entrada_anterior  # 0 no primeiro turno
+            custo_total += custo_usd(modelo, 0, tokens_resposta, cache_leitura=lido, cache_escrita=entrada - lido)
+        else:
+            custo_total += custo_usd(modelo, entrada, tokens_resposta)
+        entrada_total += entrada
+        entrada_anterior = entrada
+    return custo_total, entrada_total
+
+
+if __name__ == "__main__":
+    print(f"{'turnos':&gt;7} {'tokens enviados':&gt;16} {'sem cache':&gt;10} {'com cache':&gt;10}")
+    for n in (5, 20, 50):
+        sem, enviados = simular_conversa(n)
+        com, _ = simular_conversa(n, com_cache=True)
+        print(f"{n:&gt;7} {enviados:&gt;16,} {sem:&gt;10.4f} {com:&gt;10.4f}")
+</code></pre></figure>
+    <figure class="codigo"><pre><code class="language-text"> turnos  tokens enviados  sem cache  com cache
+      5           13,250     0.0440     0.0276
+     20          128,000     0.3260     0.1096
+     50          695,000     1.5650     0.3073
+    
+</code></pre></figure>
+    <p>Quadruplicar os turnos (5 para 20) multiplicou o custo por 7,4; passar de 20 para 50 multiplicou por 4,8. É o crescimento quadrático: a entrada acumulada é uma soma que cresce com o quadrado do número de turnos. Com cache, o custo cai para pouco mais de um terço em 20 turnos e para menos de um quinto em 50. Um agente é uma conversa em que o "usuário" é o resultado das ferramentas: cada iteração reenvia tudo o que veio antes, e o mesmo raciocínio vale (por isso o Dia 8 fala de limites de iteração e de orçamento).</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d01-ex4-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d01-ex5">
+  <header><span class="nivel arquiteto">Pensamento de arquiteto</span><h4>Um modelo para tudo, ou vários?</h4><span class="tempo">20 min</span></header>
+  <p>Um assistente interno atende 200 usuários, 20 perguntas por dia cada, 22 dias úteis por mês. Cada pergunta usa 3 chamadas de 4.000 tokens de entrada (75% em cache) e 600 de saída. Compare três arquiteturas: (A) tudo no modelo grande; (B) tudo no pequeno; (C) 70% das perguntas no pequeno e 30% no grande. Calcule o custo mensal de cada uma e diga <strong>o que mais você precisaria saber</strong> antes de decidir. Escreva sua resposta antes de abrir a resposta-modelo.</p>
+  <details class="solucao"><summary>Ver resposta-modelo</summary>
+    <figure class="codigo" data-arquivo="scripts/ex5_calculo.py"><pre><code class="language-python">"""Exercício 5 (arquiteto): custo mensal de três arquiteturas de modelos para o mesmo volume."""
+from assistente.config import MODELO_GRANDE, MODELO_PEQUENO
+from assistente.llm import custo_usd
+
+PERGUNTAS_MES = 200 * 20 * 22  # 200 usuários x 20 perguntas/dia x 22 dias úteis
+CHAMADAS = 3  # chamadas ao LLM por pergunta
+ENTRADA, SAIDA, FRACAO_CACHE = 4000, 600, 0.75
+
+
+def custo_por_pergunta(modelo: str) -&gt; float:
+    cache = int(ENTRADA * FRACAO_CACHE)
+    return CHAMADAS * custo_usd(modelo, ENTRADA - cache, SAIDA, cache_leitura=cache)
+
+
+if __name__ == "__main__":
+    grande, pequeno = custo_por_pergunta(MODELO_GRANDE), custo_por_pergunta(MODELO_PEQUENO)
+    print(f"Perguntas por mês: {PERGUNTAS_MES:,}")
+    print(f"A) tudo no grande:  US$ {PERGUNTAS_MES * grande:&gt;9,.2f}  ({grande:.4f} por pergunta)")
+    print(f"B) tudo no pequeno: US$ {PERGUNTAS_MES * pequeno:&gt;9,.2f}  ({pequeno:.5f} por pergunta)")
+    mistura = 0.7 * pequeno + 0.3 * grande
+    print(f"C) 70% pequeno + 30% grande: US$ {PERGUNTAS_MES * mistura:&gt;9,.2f}")
+</code></pre></figure>
+    <figure class="codigo"><pre><code class="language-text">Perguntas por mês: 88,000
+A) tudo no grande:  US$  4,382.40  (0.0498 por pergunta)
+B) tudo no pequeno: US$    113.52  (0.00129 por pergunta)
+C) 70% pequeno + 30% grande: US$  1,394.18
+    
+</code></pre></figure>
+    <p>Os números mostram que a escolha do modelo é a variável dominante de custo: B custa menos de 3% de A. Mas custo não decide sozinho. Antes de escolher é preciso saber: <strong>(1) a acurácia de cada modelo por tipo de pergunta</strong> (o Dia 4 mede; sem isso, "o pequeno basta" é palpite); <strong>(2) o custo de um erro</strong> (resposta errada num KPI financeiro custa mais do que dezenas de dólares por mês); <strong>(3) a latência exigida</strong> (o pequeno também ajuda aqui); <strong>(4) como o roteador decide</strong>: um roteador ruim manda perguntas difíceis ao modelo fraco, e o custo do roteador também entra na conta; <strong>(5) a alternativa mais simples</strong>: um único modelo com <code>effort</code> menor pode entregar a maior parte da economia sem a complexidade de rotear. Recomendação: começar com A como linha de base, medir B nos evals e só então desenhar C, comparando-o com "um modelo, effort baixo". Os preços usados são os da tabela do curso; confirme os atuais na página de preços.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d01-ex5-ok" data-progress> Concluí este exercício</label>
+</article>
+</section>
+
+<!-- ============ ARMADILHAS ============ -->
+<section class="secao" id="armadilhas">
+<h2>Armadilhas comuns</h2>
+<details class="armadilha"><summary><code>TypeError: Could not resolve authentication method</code> ou erro 401 na primeira chamada</summary>
+<p><strong>Causa:</strong> a variável <code>ANTHROPIC_API_KEY</code> não chegou ao processo. Os culpados usuais: o arquivo se chama <code>.env.txt</code> (o Explorer do Windows esconde extensões), o <code>.env</code> está na pasta errada, a linha tem aspas ou espaços ao redor do <code>=</code>, ou você esqueceu de salvar. Sem chave, o SDK só reclama na primeira chamada, não ao criar o cliente.</p>
+<p><strong>Correção:</strong> <code>Get-ChildItem -Force</code> mostra o nome real do arquivo. Teste com <code>uv run python -c "import os; import assistente.config; print(bool(os.getenv('ANTHROPIC_API_KEY')))"</code>: deve imprimir <code>True</code>. Erro 401 com chave presente significa chave inválida ou revogada.</p>
+</details>
+<details class="armadilha"><summary>Erro 400 dizendo que <code>temperature</code> (ou <code>top_p</code>, <code>top_k</code>) não é aceito</summary>
+<p><strong>Causa:</strong> código copiado de um tutorial antigo. Nos modelos atuais esses parâmetros foram removidos e a API recusa a requisição.</p>
+<p><strong>Correção:</strong> remova o parâmetro. Para controlar variação, use instruções claras, saída estruturada, exemplos, <code>effort</code> e medição com repetição (seção 5).</p>
+</details>
+<details class="armadilha"><summary>A resposta veio vazia e o <code>stop_reason</code> é <code>max_tokens</code></summary>
+<p><strong>Causa:</strong> o raciocínio do modelo (que conta como saída) consumiu o <code>max_tokens</code> antes do texto final.</p>
+<p><strong>Correção:</strong> aumente <code>max_tokens</code> ou reduza o <code>effort</code>. Em scripts de medição, registre o <code>stop_reason</code> e marque as respostas truncadas, como faz o <code>dia01_experimentos.py</code> (coluna "truncadas").</p>
+</details>
+<details class="armadilha"><summary><code>ModuleNotFoundError: No module named 'assistente'</code> (ou <code>uv sync</code> falha dizendo que não achou o módulo)</summary>
+<p><strong>Causa:</strong> três variantes. (1) Você rodou com <code>python</code> fora do <code>uv run</code>, usando outro ambiente. (2) A pasta continua <code>src\assistente_analitico_ia</code> e o <code>module-name</code> aponta para <code>assistente</code> (ou o contrário). (3) <code>src\assistente\__init__.py</code> não existe.</p>
+<p><strong>Correção:</strong> rode sempre com <code>uv run ...</code> a partir da raiz, confira <code>module-name = "assistente"</code> no <code>pyproject.toml</code> e a existência de <code>src\assistente\__init__.py</code>.</p>
+</details>
+<details class="armadilha"><summary>O <code>.env</code> apareceu no <code>git status</code> (ou já foi commitado)</summary>
+<p><strong>Causa:</strong> o <code>.gitignore</code> foi criado depois do <code>git add</code>, ou a regra está errada.</p>
+<p><strong>Correção:</strong> se ainda não commitou: <code>git rm --cached .env</code> e confira com <code>git check-ignore -v .env</code>. Se já commitou ou enviou ao GitHub, <strong>revogue a chave</strong> no Console e crie outra: remover o arquivo depois não limpa o histórico.</p>
+</details>
+</section>
+
+<!-- ============ ENTREVISTA ============ -->
+<section class="secao" id="entrevista">
+<h2>Perguntas de entrevista</h2>
+<details class="armadilha"><summary>Por que o custo de um chat cresce a cada turno, e o que você faria a respeito?</summary>
+<p>A API não guarda estado: a cada turno o cliente reenvia o histórico, e a entrada paga por todos os turnos anteriores, o que dá crescimento aproximadamente quadrático no acumulado. Mitigações: prompt caching do prefixo estável, resumir ou podar o histórico, limitar o tamanho do contexto e mover conteúdo volumoso (documentos) para recuperação sob demanda em vez de carregá-lo sempre.</p>
+</details>
+<details class="armadilha"><summary>Como você reduziria alucinação num assistente que responde sobre dados da empresa?</summary>
+<p>Atacando as causas: grounding (esquema e definições reais no contexto), ferramentas para calcular em vez de "lembrar", saída restrita por schema, permissão explícita para dizer "não sei", verificação determinística (dry-run, comparação de resultado) e avaliação contínua com um golden dataset que inclui perguntas sem resposta. E rastreabilidade: toda resposta numérica acompanhada da consulta que a gerou.</p>
+</details>
+<details class="armadilha"><summary>Como decidir entre um modelo grande e um pequeno?</summary>
+<p>Medindo na tarefa real: comece com o grande como linha de base, rode um eval com os dois, compare acurácia por tipo de tarefa, custo por tarefa concluída e latência. Se o pequeno bastar em parte dos casos, considere roteamento, mas compare contra a alternativa simples de um único modelo com <code>effort</code> menor. A decisão leva em conta também o custo de um erro e requisitos de privacidade.</p>
+</details>
+<details class="armadilha"><summary>O que é temperatura e por que ela não garante determinismo?</summary>
+<p>É um divisor aplicado às pontuações do modelo antes do softmax: baixa afunila a distribuição, alta a achata. Mesmo no limite de zero, o resultado pode variar por diferenças de hardware, agrupamento de requisições e ponto flutuante. Nos modelos atuais da Anthropic o parâmetro nem existe: o controle prático vem de instruções, saída estruturada, exemplos, <code>effort</code> e medição com repetição.</p>
+</details>
+</section>
+
+<!-- ============ ENTREGA ============ -->
+<section class="secao" id="entrega">
+<h2>Entregável e critério de saída</h2>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d01-f1" data-progress> O repositório tem <code>pyproject.toml</code> com <code>module-name = "assistente"</code>, <code>uv.lock</code> e <code>src/assistente/</code>; <code>uv run python -c "import assistente"</code> funciona.</label></li>
+  <li><label><input type="checkbox" id="d01-f2" data-progress> <code>uv run pytest -q</code> passa (10 testes) sem rede, e <code>git check-ignore -v .env</code> confirma que o <code>.env</code> está fora do Git.</label></li>
+  <li><label><input type="checkbox" id="d01-f3" data-progress> <code>chamar_llm</code> fez uma chamada real e devolveu texto, tokens, latência e custo.</label></li>
+  <li><label><input type="checkbox" id="d01-f4" data-progress> A tabela de resultados dos 3 experimentos está preenchida no <code>DIARIO.md</code>, com as respostas às 3 perguntas.</label></li>
+  <li><label><input type="checkbox" id="d01-f5" data-progress> Você estimou o custo de 1.000 chamadas do seu assistente (com e sem cache) e consegue explicar o que é um token.</label></li>
+  <li><label><input type="checkbox" id="d01-f6" data-progress> Você desenhou, de memória, as 8 camadas e disse em que dia cada uma entra.</label></li>
+</ul>
+<p><strong>Commit sugerido:</strong></p>
+<figure class="codigo"><pre><code class="language-powershell">git add -A
+git commit -m "dia 01: config, llm com custo medido, experimentos de repeticao, effort e modelo"</code></pre></figure>
+<h3>Diário do dia</h3>
+<textarea class="diario" id="d01-diario" rows="6" placeholder="O que aprendi, onde travei, o que fica para amanhã (5 linhas bastam). Copie também a tabela de experimentos para o DIARIO.md do projeto."></textarea>
+</section>
+
+<!-- ============ RECURSOS ============ -->
+<section class="secao" id="recursos">
+<h2>Recursos do dia</h2>
+<ul>
+  <li><a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">Preços da API</a> (confira os valores atuais antes de confiar na tabela do curso).</li>
+  <li><a href="https://platform.claude.com/docs/en/about-claude/models/overview" target="_blank" rel="noopener">Visão geral dos modelos</a>: IDs, janela de contexto e recursos.</li>
+  <li><a href="https://platform.claude.com/docs/en/build-with-claude/token-counting" target="_blank" rel="noopener">Contagem de tokens</a> (<code>count_tokens</code>).</li>
+  <li><a href="https://platform.claude.com/docs/en/build-with-claude/effort" target="_blank" rel="noopener">Effort</a> e <a href="https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking" target="_blank" rel="noopener">raciocínio adaptativo</a>.</li>
+  <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">Prompt caching</a>: leia a parte de preços e do mínimo de tokens (usaremos no Dia 11).</li>
+  <li><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Chaves de API</a> e <a href="https://github.com/anthropics/anthropic-sdk-python" target="_blank" rel="noopener">SDK Python</a>.</li>
+  <li><a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">Documentação do uv</a>: projetos, <code>uv add</code>, <code>uv run</code>.</li>
+  <li>Pesquise no YouTube: <em>Intro to Large Language Models</em>, Andrej Karpathy.</li>
+  <li>Livro <em>AI Engineering</em>, Chip Huyen, capítulos 1 e 2 (extra).</li>
+</ul>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

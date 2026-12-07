@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arquiteto de IA em 14 dias · Material de estudo</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="index" data-titulo="Visão geral">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="hero">
+  <p class="dia-rotulo">Plano intensivo · 07/12 a 20/12</p>
+  <h1>Arquiteto de IA em 14 dias</h1>
+  <p class="lead">Um projeto, construído camada por camada: do primeiro token ao documento de arquitetura. Cada dia tem teoria explicada, código que roda, prática guiada, quiz e exercícios com gabarito.</p>
+  <a id="continuar" class="continuar" href="dia-01.html">Começar: Dia 1</a>
+</header>
+
+<div class="painel">
+  <div class="caixa"><strong id="kpi-pct">0%</strong><span>do material concluído</span></div>
+  <div class="caixa"><strong id="kpi-dias">0 / 14</strong><span>dias completos</span></div>
+  <div class="caixa"><strong id="kpi-tarefas">0 / 0</strong><span>tarefas e exercícios marcados</span></div>
+  <div class="caixa"><strong id="kpi-quiz">0 / 0</strong><span>perguntas de quiz respondidas</span></div>
+</div>
+
+<section class="secao" id="como-usar">
+<h2>Como usar este material</h2>
+<p>Cada dia é uma página com a mesma estrutura, para você nunca se perder:</p>
+<ol>
+  <li><strong>Objetivo e agenda:</strong> o que o dia constrói e como dividir as horas.</li>
+  <li><strong>Teoria:</strong> texto completo, com exemplos e pontes com o que você já sabe de BI e dados. Você não precisa de nada além da página para entender o conceito (os links são para aprofundar).</li>
+  <li><strong>Exemplos comentados:</strong> código completo, copiável com um clique, com a saída esperada.</li>
+  <li><strong>Prática guiada:</strong> passos numerados com checkbox. É aqui que o projeto cresce.</li>
+  <li><strong>Exercícios:</strong> quiz com explicação, exercícios de nível básico a desafio, cada um com dica e solução comentada, e uma pergunta de "pensamento de arquiteto".</li>
+  <li><strong>Armadilhas e entrevista:</strong> os erros que todo mundo comete e as perguntas que aparecem em processos seletivos.</li>
+  <li><strong>Entrega:</strong> critério de saída, commit sugerido e um diário de 5 linhas.</li>
+</ol>
+
+<aside class="callout dica"><strong class="callout-titulo">Ciclo de estudo de cada dia</strong>
+<p><strong>Leia → faça → prove → registre.</strong> Leia a teoria com o editor aberto, faça a prática digitando o código (copiar é permitido para boilerplate, não para as partes centrais), prove que funciona com o critério de saída e registre no diário o que aprendeu e onde travou.</p></aside>
+
+<aside class="callout aviso"><strong class="callout-titulo">Seu progresso fica neste navegador</strong>
+<p>Checkboxes, respostas de quiz e diários são salvos no armazenamento local do navegador. Se você limpar os dados do navegador ou trocar de máquina, perde tudo. Use <em>Exportar progresso</em> (mais abaixo) de vez em quando. Dica: abrir o site com <code>iniciar.bat</code> (servidor local) torna o armazenamento mais confiável do que abrir os arquivos direto, principalmente no Firefox.</p></aside>
+</section>
+
+<section class="secao" id="projeto">
+<h2>O projeto que você vai construir</h2>
+<p>Um <strong>Assistente Analítico com IA</strong> sobre o dataset público <code>thelook_ecommerce</code> do BigQuery. Ele começa como uma chamada de API de dez linhas no Dia 1 e termina, no Dia 14, como um serviço publicado, avaliado, monitorado, seguro e documentado. <a href="projeto.html">Veja a arquitetura e a estrutura do repositório.</a></p>
+<pre class="diagrama">Usuário ──► API (FastAPI, Cloud Run)
+              │
+              ├─► LLM ──► ferramentas:
+              │            ├─ executar_sql_seguro ──► BigQuery
+              │            ├─ buscar_definicoes  ──► RAG (glossário + schema)
+              │            └─ detectar_anomalia  ──► modelo clássico
+              │
+              ├─► Servidor MCP (as mesmas ferramentas para clientes externos)
+              ├─► Tracing e custos (JSONL → CSV → Power BI)
+              └─► Evals no CI (GitHub Actions)</pre>
+</section>
+
+<section class="secao" id="regras">
+<h2>Regras do intensivo</h2>
+<ol>
+  <li><strong>Escreva à mão as partes centrais:</strong> o loop de tool calling, o script de avaliação e o servidor MCP. Use assistentes de código para boilerplate, testes e revisão, não para pensar por você.</li>
+  <li><strong>Travou por 45 minutos?</strong> Simplifique, peça ajuda ou anote o problema e resolva no Dia 7.</li>
+  <li><strong>Commit todo dia</strong> e 5 linhas no diário: o que aprendi, onde travei, o que fica para amanhã.</li>
+  <li><strong>Controle de custos desde o Dia 1:</strong> limite de gastos no provedor de LLM, alerta de orçamento no GCP, modelo pequeno nos evals quando possível e dry-run antes de cada consulta.</li>
+  <li><strong>Durma 7 horas.</strong> O sono consolida o aprendizado. Intensivo não é virar a noite.</li>
+  <li><strong>Não troque de stack no meio.</strong> A tentação de testar o framework da moda é o maior ladrão de tempo.</li>
+</ol>
+
+<aside class="callout info"><strong class="callout-titulo">Expectativa realista</strong>
+<p>Duas semanas entregam uma visão completa de todas as camadas, um projeto sólido e um documento de arquitetura para mostrar em entrevistas. Não entregam profundidade em engenharia de software e em machine learning, nem experiência em produção, que é o que dá o título de arquiteto. Depois do Dia 14, volte ao plano de 12 meses para aprofundar.</p></aside>
+
+<aside class="callout custo"><strong class="callout-titulo">Quanto isso custa</strong>
+<p>Os gastos vêm de duas fontes: a API do modelo e as consultas no BigQuery (as consultas ao dataset público cabem na cota gratuita mensal se você mantiver o limite de bytes). O custo da API depende de quantas vezes você roda os evals e de qual modelo usa. Como ordem de grandeza (estimativa grosseira, meça com o <code>custo_usd</code> que o próprio projeto calcula): algumas dezenas de dólares se todos os evals rodarem com o modelo grande, cerca de metade com o modelo médio, quase nada com o pequeno. Detalhes e formas de controlar em <a href="setup.html#custos">Antes de começar</a>.</p></aside>
+</section>
+
+<section class="secao" id="dias">
+<h2>Os 14 dias</h2>
+
+<div class="semana"><h2>Semana 1 · Fundamentos e construção</h2><p>Do primeiro token ao RAG avaliado, com um assistente text-to-SQL funcionando.</p></div>
+<div class="grade-dias" id="grade-semana-1"></div>
+
+<div class="semana"><h2>Semana 2 · Agentes, produção e arquitetura</h2><p>Agentes e MCP, segurança, operação, deploy e o documento de arquitetura.</p></div>
+<div class="grade-dias" id="grade-semana-2"></div>
+</section>
+
+<section class="secao" id="progresso">
+<h2>Seu progresso</h2>
+<div class="acoes-progresso">
+  <button class="btn-menu" type="button" id="btn-exportar">Exportar progresso (.json)</button>
+  <button class="btn-menu" type="button" id="btn-importar">Importar progresso</button>
+  <button class="btn-menu" type="button" id="btn-zerar">Zerar tudo</button>
+  <input type="file" id="arquivo-importar" accept="application/json" hidden>
+</div>
+</section>
+
+<section class="secao" id="mais">
+<h2>Mais material</h2>
+<ul>
+  <li><a href="setup.html"><strong>Antes de começar</strong></a>: contas, instalações, limites de custo e testes de fumaça. Faça no domingo à noite.</li>
+  <li><a href="projeto.html"><strong>O projeto</strong></a>: arquitetura, estrutura do repositório, contratos entre os módulos e o dataset.</li>
+  <li><a href="glossario.html"><strong>Glossário</strong></a>: os termos do curso, com busca.</li>
+  <li><a href="recursos.html"><strong>Recursos</strong></a>: leituras, documentação, livros e como acompanhar a área.</li>
+</ul>
+<p>Os planos em Markdown estão na pasta acima: <code>PLANO_INTENSIVO_2_SEMANAS.md</code> e <code>PLANO_DE_ESTUDOS.md</code> (12 meses).</p>
+</section>
+
+</main>
+</div>
+</body>
+</html>

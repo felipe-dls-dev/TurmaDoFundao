@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dia 00 · Título curto do dia</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="dia-00" data-dia="0" data-titulo="Título curto do dia" data-tema="Frase de uma linha sobre o dia" data-data="Seg 07/12" data-horas="4h">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Dia 0 · Seg 07/12 · 4h</p>
+  <h1>Título completo do dia</h1>
+  <p class="dia-tema">Frase de uma linha sobre o dia.</p>
+</header>
+
+<!-- ============ OBJETIVO ============ -->
+<section class="secao" id="objetivo">
+<h2>Objetivo do dia</h2>
+<p>Um parágrafo dizendo o que o dia constrói e por que ele importa para um arquiteto de IA.</p>
+<h3>Ao fim do dia você...</h3>
+<ul class="ao-fim">
+  <li>✅ Primeiro resultado verificável.</li>
+  <li>✅ Segundo resultado verificável.</li>
+</ul>
+<p><strong>Pré-requisitos:</strong> o que precisa estar pronto dos dias anteriores.</p>
+</section>
+
+<!-- ============ AGENDA ============ -->
+<section class="secao" id="agenda">
+<h2>Agenda do dia</h2>
+<ol class="agenda">
+  <li><span class="hora">1h30</span><div><strong>Teoria</strong><p>O que ler/assistir e quais conceitos fechar.</p></div></li>
+  <li><span class="hora">2h30</span><div><strong>Prática</strong><p>O que construir.</p></div></li>
+</ol>
+</section>
+
+<!-- ============ TEORIA ============ -->
+<section class="secao" id="teoria">
+<h2>Teoria</h2>
+
+<h3>1. Primeiro conceito</h3>
+<p>Texto didático. Use <code>código inline</code> e <abbr class="termo" title="Definição curta que aparece ao passar o mouse">termo com tooltip</abbr>.</p>
+
+<aside class="callout info"><strong class="callout-titulo">Ponte com BI</strong>
+<p>Compare com algo que o aluno já conhece (modelo estrela, QVD, ETL...).</p></aside>
+
+<table>
+<thead><tr><th>Opção</th><th>Quando usar</th><th>Custo</th></tr></thead>
+<tbody>
+<tr><td>A</td><td>Caso simples</td><td>Baixo</td></tr>
+<tr><td>B</td><td>Caso complexo</td><td>Alto</td></tr>
+</tbody>
+</table>
+
+<pre class="diagrama">Usuário ──► API ──► LLM ──► ferramenta
+                      ▲            │
+                      └────────────┘</pre>
+</section>
+
+<!-- ============ EXEMPLOS ============ -->
+<section class="secao" id="exemplos">
+<h2>Exemplos comentados</h2>
+
+<figure class="codigo" data-arquivo="src/assistente/exemplo.py"><pre><code class="language-python">from dataclasses import dataclass
+
+
+@dataclass
+class Exemplo:
+    """Docstring curta em português."""
+    valor: int = 0
+
+
+def somar(a: int, b: int) -> int:
+    # Comentários em português
+    return a + b
+</code></pre></figure>
+
+<p><strong>Saída esperada:</strong></p>
+<figure class="codigo"><pre><code class="language-text">5</code></pre></figure>
+
+<figure class="codigo" data-arquivo="consulta.sql"><pre><code class="language-sql">SELECT category, SUM(sale_price) AS receita
+FROM `bigquery-public-data.thelook_ecommerce.order_items` AS oi
+JOIN `bigquery-public-data.thelook_ecommerce.products` AS p ON p.id = oi.product_id
+WHERE oi.status NOT IN ('Cancelled', 'Returned')
+GROUP BY category
+ORDER BY receita DESC
+LIMIT 10</code></pre></figure>
+
+<figure class="codigo"><pre><code class="language-bash">uv run pytest -q</code></pre></figure>
+
+<aside class="callout custo"><strong class="callout-titulo">Custo</strong>
+<p>Avise quando um código gasta dinheiro (API ou BigQuery) e diga quanto, em ordem de grandeza.</p></aside>
+<aside class="callout aviso"><strong class="callout-titulo">Atenção</strong><p>Algo que costuma dar errado.</p></aside>
+<aside class="callout perigo"><strong class="callout-titulo">Segurança</strong><p>Risco real de segurança ou perda de dados.</p></aside>
+<aside class="callout dica"><strong class="callout-titulo">Dica</strong><p>Atalho útil.</p></aside>
+</section>
+
+<!-- ============ PRÁTICA ============ -->
+<section class="secao" id="pratica">
+<h2>Prática guiada</h2>
+<p>Siga na ordem. Marque cada passo quando o resultado esperado aparecer.</p>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d00-t1" data-progress> <strong>Passo 1:</strong> faça X. Resultado esperado: Y.</label></li>
+  <li><label><input type="checkbox" id="d00-t2" data-progress> <strong>Passo 2:</strong> faça Z.</label></li>
+</ul>
+</section>
+
+<!-- ============ EXERCÍCIOS ============ -->
+<section class="secao" id="exercicios">
+<h2>Exercícios</h2>
+
+<h3>Quiz</h3>
+<div class="quiz" id="d00-q1">
+  <p class="pergunta">Qual afirmação está correta?</p>
+  <button class="opcao" type="button">Alternativa errada plausível</button>
+  <button class="opcao" type="button" data-correta>Alternativa correta</button>
+  <button class="opcao" type="button">Outra errada plausível</button>
+  <div class="explicacao">Por que a correta está certa e por que cada errada falha.</div>
+</div>
+
+<h3>Exercícios práticos</h3>
+
+<article class="exercicio" id="d00-ex1">
+  <header><span class="nivel basico">Básico</span><h4>Título do exercício</h4><span class="tempo">20 min</span></header>
+  <p>Enunciado claro.</p>
+  <ul class="criterios"><li>Critério de aceite 1</li><li>Critério de aceite 2</li></ul>
+  <details class="dica"><summary>Dica</summary><p>Uma pista sem entregar a resposta.</p></details>
+  <details class="solucao"><summary>Ver solução comentada</summary>
+    <figure class="codigo"><pre><code class="language-python">def solucao() -> int:
+    return 42
+</code></pre></figure>
+    <p>Explique o raciocínio, não só o código.</p>
+  </details>
+  <label class="feito"><input type="checkbox" id="d00-ex1-ok" data-progress> Concluí este exercício</label>
+</article>
+
+<article class="exercicio" id="d00-ex2">
+  <header><span class="nivel arquiteto">Pensamento de arquiteto</span><h4>Decisão e trade-off</h4><span class="tempo">15 min</span></header>
+  <p>Pergunta aberta. Escreva sua resposta antes de abrir a resposta-modelo.</p>
+  <details class="solucao"><summary>Ver resposta-modelo</summary><p>Resposta-modelo com os trade-offs.</p></details>
+  <label class="feito"><input type="checkbox" id="d00-ex2-ok" data-progress> Concluí este exercício</label>
+</article>
+</section>
+
+<!-- ============ ARMADILHAS ============ -->
+<section class="secao" id="armadilhas">
+<h2>Armadilhas comuns</h2>
+<details class="armadilha"><summary>Sintoma curto, como o aluno vê o erro</summary>
+<p><strong>Causa:</strong> por que acontece.</p>
+<p><strong>Correção:</strong> o que fazer.</p>
+</details>
+</section>
+
+<!-- ============ ENTREVISTA ============ -->
+<section class="secao" id="entrevista">
+<h2>Perguntas de entrevista</h2>
+<details class="armadilha"><summary>Pergunta que um entrevistador faria sobre o tema?</summary>
+<p>Resposta-modelo curta e objetiva.</p>
+</details>
+</section>
+
+<!-- ============ ENTREGA ============ -->
+<section class="secao" id="entrega">
+<h2>Entregável e critério de saída</h2>
+<ul class="checklist">
+  <li><label><input type="checkbox" id="d00-f1" data-progress> Critério verificável 1.</label></li>
+  <li><label><input type="checkbox" id="d00-f2" data-progress> Critério verificável 2.</label></li>
+</ul>
+<p><strong>Commit sugerido:</strong></p>
+<figure class="codigo"><pre><code class="language-bash">git add -A
+git commit -m "dia 00: descrição curta do que foi entregue"</code></pre></figure>
+<h3>Diário do dia</h3>
+<textarea class="diario" id="d00-diario" rows="6" placeholder="O que aprendi, onde travei, o que fica para amanhã (5 linhas bastam)."></textarea>
+</section>
+
+<!-- ============ RECURSOS ============ -->
+<section class="secao" id="recursos">
+<h2>Recursos do dia</h2>
+<ul>
+  <li><a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">Preços da API (confira os valores atuais)</a></li>
+  <li>Pesquise no YouTube: <em>Intro to Large Language Models</em>, Andrej Karpathy.</li>
+</ul>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recursos · Arquiteto de IA em 14 dias</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script src="js/manifesto.js" defer></script>
+<script src="js/app.js" defer></script>
+</head>
+<body data-pagina="recursos" data-titulo="Recursos">
+<div class="layout">
+<aside id="menu" class="menu"></aside>
+<main class="conteudo">
+
+<header class="dia-cabecalho">
+  <p class="dia-rotulo">Referência · consulte durante os 14 dias e depois</p>
+  <h1>Recursos</h1>
+  <p class="dia-tema">Leituras por dia, documentação oficial, livros, cursos, ferramentas, comunidades e um mapa de qual recurso serve a qual dia.</p>
+</header>
+
+<section class="secao" id="como-usar">
+<h2>Como usar esta página</h2>
+<p>A lista é curta de propósito. Para cada dia há uma leitura obrigatória (de 20 a 40 minutos, dentro da agenda do dia) e, quando existe, uma complementar para depois. Itens com link são páginas oficiais ou projetos de referência; itens marcados com "Pesquise:" são livros, vídeos, artigos e cursos que você encontra pelo título, sem link fixo, porque endereços mudam e eu prefiro não apontar para páginas que podem ter saído do ar.</p>
+<aside class="callout aviso"><strong class="callout-titulo">Documentação muda</strong>
+<p>Preços, limites, nomes de modelos, datas de regulação e até nomes de bibliotecas mudam rápido nesta área. Trate a documentação oficial como a fonte da verdade e este curso como o mapa. Se algo no curso divergir da página oficial, vale a página oficial: anote a diferença no diário e siga em frente.</p></aside>
+</section>
+
+<section class="secao" id="leituras">
+<h2>Leituras obrigatórias por dia</h2>
+<table>
+<thead><tr><th>Dia</th><th>Leitura obrigatória</th><th>Complementar</th></tr></thead>
+<tbody>
+<tr><td><a href="dia-01.html">Dia 1</a><br>Panorama e primeira chamada</td>
+<td><a href="https://platform.claude.com/docs/en/about-claude/models/overview" target="_blank" rel="noopener">Visão geral dos modelos</a> e <a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">preços</a>: leia a tabela inteira e anote o que muda entre grande, médio e pequeno.</td>
+<td><a href="https://platform.claude.com/docs/en/build-with-claude/effort" target="_blank" rel="noopener">Effort</a>, <a href="https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking" target="_blank" rel="noopener">adaptive thinking</a> e <a href="https://platform.claude.com/docs/en/build-with-claude/token-counting" target="_blank" rel="noopener">contagem de tokens</a>. Pesquise no YouTube: Intro to Large Language Models, Andrej Karpathy.</td></tr>
+<tr><td><a href="dia-02.html">Dia 2</a><br>Python para aplicações de IA</td>
+<td>Tutorial inicial do <a href="https://fastapi.tiangolo.com" target="_blank" rel="noopener">FastAPI</a> e a introdução de modelos do <a href="https://docs.pydantic.dev" target="_blank" rel="noopener">Pydantic</a>.</td>
+<td><a href="https://platform.claude.com/docs/en/build-with-claude/structured-outputs" target="_blank" rel="noopener">Saídas estruturadas</a>, <a href="https://docs.pytest.org" target="_blank" rel="noopener">pytest</a> e a <a href="https://docs.docker.com" target="_blank" rel="noopener">documentação do Docker</a> (guia de primeiros passos).</td></tr>
+<tr><td><a href="dia-03.html">Dia 3</a><br>Prompts, contexto, tool use, text-to-SQL v1</td>
+<td><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview" target="_blank" rel="noopener">Visão geral de tool use</a>.</td>
+<td><a href="https://www.anthropic.com/engineering/writing-tools-for-agents" target="_blank" rel="noopener">Writing tools for agents</a> e a <a href="https://cloud.google.com/bigquery/docs" target="_blank" rel="noopener">documentação do BigQuery</a> (consultas, dry-run, preços).</td></tr>
+<tr><td><a href="dia-04.html">Dia 4</a><br>Avaliação</td>
+<td>Pesquise: "Your AI Product Needs Evals", Hamel Husain.</td>
+<td>Pesquise: "Wilson score interval". A <a href="https://docs.ragas.io" target="_blank" rel="noopener">documentação do Ragas</a>, para ver métricas de avaliação de RAG.</td></tr>
+<tr><td><a href="dia-05.html">Dia 5</a><br>Embeddings e RAG básico</td>
+<td>Pesquise no YouTube: 3Blue1Brown, série sobre redes neurais (capítulos sobre transformers), no <a href="https://www.3blue1brown.com" target="_blank" rel="noopener">site do canal</a>.</td>
+<td>Páginas do <a href="https://github.com/qdrant/fastembed" target="_blank" rel="noopener">fastembed</a> e do <a href="https://github.com/pgvector/pgvector" target="_blank" rel="noopener">pgvector</a> (leia o README, não o código).</td></tr>
+<tr><td><a href="dia-06.html">Dia 6</a><br>RAG avançado</td>
+<td><a href="https://www.anthropic.com/news/contextual-retrieval" target="_blank" rel="noopener">Contextual retrieval</a>, da Anthropic.</td>
+<td>Pesquise: "Reciprocal Rank Fusion outperforms Condorcet and individual rank learning methods" (Cormack, Clarke e Buettcher, 2009); "Okapi BM25".</td></tr>
+<tr><td><a href="dia-07.html">Dia 7</a><br>Consolidação e ML clássico</td>
+<td><a href="https://developers.google.com/machine-learning/crash-course" target="_blank" rel="noopener">Machine Learning Crash Course</a>, do Google: módulos sobre classificação, métricas e overfitting.</td>
+<td>Guia do usuário do <a href="https://scikit-learn.org/stable/" target="_blank" rel="noopener">scikit-learn</a> (detecção de outliers) e a <a href="https://pandas.pydata.org/docs/" target="_blank" rel="noopener">documentação do pandas</a>. Pesquise no YouTube: StatQuest, Josh Starmer.</td></tr>
+<tr><td><a href="dia-08.html">Dia 8</a><br>Agentes</td>
+<td><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Building effective agents</a>, da Anthropic.</td>
+<td><a href="https://www.anthropic.com/engineering/writing-tools-for-agents" target="_blank" rel="noopener">Writing tools for agents</a> (reler com a lente de projetar ferramentas).</td></tr>
+<tr><td><a href="dia-09.html">Dia 9</a><br>MCP</td>
+<td>Introdução e conceitos de arquitetura em <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">modelcontextprotocol.io</a>.</td>
+<td>A <a href="https://py.sdk.modelcontextprotocol.io" target="_blank" rel="noopener">documentação do SDK Python</a> (confira o nome atual da classe de servidor na sua versão).</td></tr>
+<tr><td><a href="dia-10.html">Dia 10</a><br>Segurança e guardrails</td>
+<td><a href="https://owasp.org/www-project-top-10-for-large-language-model-applications/" target="_blank" rel="noopener">OWASP Top 10 para aplicações com LLM</a> (confira a edição vigente).</td>
+<td>Pesquise: "The lethal trifecta for AI agents", Simon Willison. Visão geral do <a href="https://gdpr.eu" target="_blank" rel="noopener">GDPR</a>.</td></tr>
+<tr><td><a href="dia-11.html">Dia 11</a><br>LLMOps</td>
+<td><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">Prompt caching</a> e <a href="https://platform.claude.com/docs/en/api/rate-limits" target="_blank" rel="noopener">limites de taxa</a>.</td>
+<td>Conceitos de tracing no <a href="https://langfuse.com/docs" target="_blank" rel="noopener">Langfuse</a> e na <a href="https://opentelemetry.io/docs/" target="_blank" rel="noopener">documentação do OpenTelemetry</a>; <a href="https://github.com/features/actions" target="_blank" rel="noopener">GitHub Actions</a>.</td></tr>
+<tr><td><a href="dia-12.html">Dia 12</a><br>Deploy</td>
+<td>Primeiros passos do <a href="https://cloud.google.com/run/docs" target="_blank" rel="noopener">Cloud Run</a> e do <a href="https://cloud.google.com/secret-manager/docs" target="_blank" rel="noopener">Secret Manager</a>.</td>
+<td>Pesquise: "Terraform Google Cloud get started" (tutoriais da HashiCorp). Pesquise: "vLLM quickstart" e "Ollama".</td></tr>
+<tr><td><a href="dia-13.html">Dia 13</a><br>Arquitetura e governança</td>
+<td><a href="https://c4model.com" target="_blank" rel="noopener">Modelo C4</a> e <a href="https://adr.github.io" target="_blank" rel="noopener">ADRs</a>; a <a href="https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai" target="_blank" rel="noopener">página da Comissão Europeia sobre o AI Act</a>.</td>
+<td><a href="https://cloud.google.com/architecture/framework" target="_blank" rel="noopener">Google Cloud Architecture Framework</a>, <a href="https://artificialintelligenceact.eu" target="_blank" rel="noopener">artificialintelligenceact.eu</a>, <a href="https://www.nist.gov/itl/ai-risk-management-framework" target="_blank" rel="noopener">NIST AI RMF</a>. Pesquise: "AWS Well-Architected Framework, Generative AI Lens".</td></tr>
+<tr><td><a href="dia-14.html">Dia 14</a><br>System design e fechamento</td>
+<td>Reler o <a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Building effective agents</a> com a lente de "qual padrão eu escolho e por quê".</td>
+<td>Livro <em>System Design Interview</em> (volume 1), Alex Xu, para treinar o formato. Confira preços e limites antes de qualquer estimativa: <a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">preços</a> e <a href="https://platform.claude.com/docs/en/api/rate-limits" target="_blank" rel="noopener">limites de taxa</a>.</td></tr>
+</tbody>
+</table>
+</section>
+
+<section class="secao" id="docs">
+<h2>Documentação oficial</h2>
+<h3>Anthropic</h3>
+<ul>
+  <li><a href="https://platform.claude.com/docs/en/about-claude/models/overview" target="_blank" rel="noopener">Visão geral dos modelos</a>: IDs, janelas de contexto e diferenças entre os tamanhos.</li>
+  <li><a href="https://platform.claude.com/docs/en/about-claude/pricing" target="_blank" rel="noopener">Preços</a>: sempre a fonte final para custos. Os valores do curso são exemplos de uma data específica.</li>
+  <li><a href="https://platform.claude.com/docs/en/build-with-claude/structured-outputs" target="_blank" rel="noopener">Saídas estruturadas</a>, <a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">prompt caching</a>, <a href="https://platform.claude.com/docs/en/build-with-claude/token-counting" target="_blank" rel="noopener">contagem de tokens</a>, <a href="https://platform.claude.com/docs/en/build-with-claude/effort" target="_blank" rel="noopener">effort</a> e <a href="https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking" target="_blank" rel="noopener">adaptive thinking</a>.</li>
+  <li><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview" target="_blank" rel="noopener">Tool use</a> e <a href="https://platform.claude.com/docs/en/api/rate-limits" target="_blank" rel="noopener">limites de taxa</a>.</li>
+  <li><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Chaves de API</a> (Console): onde criar e revogar chaves e configurar o limite de gastos. Exige login.</li>
+  <li><a href="https://github.com/anthropics/anthropic-sdk-python" target="_blank" rel="noopener">SDK Python da Anthropic</a>: README e exemplos.</li>
+  <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Building effective agents</a>, <a href="https://www.anthropic.com/engineering/writing-tools-for-agents" target="_blank" rel="noopener">Writing tools for agents</a> e <a href="https://www.anthropic.com/news/contextual-retrieval" target="_blank" rel="noopener">Contextual retrieval</a>.</li>
+</ul>
+<h3>MCP</h3>
+<ul>
+  <li><a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">modelcontextprotocol.io</a>: especificação, conceitos e guias.</li>
+  <li><a href="https://py.sdk.modelcontextprotocol.io" target="_blank" rel="noopener">SDK Python do MCP</a>.</li>
+</ul>
+<h3>Python e engenharia</h3>
+<ul>
+  <li><a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">uv</a>, <a href="https://fastapi.tiangolo.com" target="_blank" rel="noopener">FastAPI</a>, <a href="https://docs.pydantic.dev" target="_blank" rel="noopener">Pydantic</a>, <a href="https://docs.pytest.org" target="_blank" rel="noopener">pytest</a>, <a href="https://docs.docker.com" target="_blank" rel="noopener">Docker</a>.</li>
+  <li><a href="https://scikit-learn.org/stable/" target="_blank" rel="noopener">scikit-learn</a> e <a href="https://pandas.pydata.org/docs/" target="_blank" rel="noopener">pandas</a>.</li>
+  <li><a href="https://github.com/qdrant/fastembed" target="_blank" rel="noopener">fastembed</a> (embeddings locais) e <a href="https://github.com/pgvector/pgvector" target="_blank" rel="noopener">pgvector</a> (vetores no PostgreSQL).</li>
+  <li><a href="https://docs.ragas.io" target="_blank" rel="noopener">Ragas</a>: métricas de avaliação para RAG.</li>
+</ul>
+<h3>Google Cloud</h3>
+<ul>
+  <li><a href="https://cloud.google.com/bigquery/docs" target="_blank" rel="noopener">BigQuery</a>, <a href="https://cloud.google.com/run/docs" target="_blank" rel="noopener">Cloud Run</a>, <a href="https://cloud.google.com/secret-manager/docs" target="_blank" rel="noopener">Secret Manager</a> e o <a href="https://cloud.google.com/architecture/framework" target="_blank" rel="noopener">Architecture Framework</a>.</li>
+</ul>
+<h3>Segurança, arquitetura e governança</h3>
+<ul>
+  <li><a href="https://owasp.org/www-project-top-10-for-large-language-model-applications/" target="_blank" rel="noopener">OWASP Top 10 para LLM</a> (confira a edição vigente).</li>
+  <li><a href="https://c4model.com" target="_blank" rel="noopener">C4 model</a> e <a href="https://adr.github.io" target="_blank" rel="noopener">ADRs</a>.</li>
+  <li><a href="https://artificialintelligenceact.eu" target="_blank" rel="noopener">artificialintelligenceact.eu</a> e a <a href="https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai" target="_blank" rel="noopener">página da Comissão Europeia</a>. As datas de aplicação do AI Act mudam: confirme sempre na fonte oficial.</li>
+  <li><a href="https://www.nist.gov/itl/ai-risk-management-framework" target="_blank" rel="noopener">NIST AI RMF</a> e <a href="https://gdpr.eu" target="_blank" rel="noopener">gdpr.eu</a> (material de apoio; o texto oficial do regulamento está no portal da União Europeia).</li>
+</ul>
+</section>
+
+<section class="secao" id="livros">
+<h2>Livros</h2>
+<p>Nenhum é obrigatório nas duas semanas. Para os 12 meses, a ordem de prioridade abaixo reflete o que mais ajuda quem vem de dados e quer virar arquiteto.</p>
+<ul>
+  <li><em>AI Engineering</em>, Chip Huyen. O mais próximo do que este curso faz: construir aplicações com modelos de fundação, avaliar e operar. Comece pelos capítulos de avaliação.</li>
+  <li><em>Designing Data-Intensive Applications</em>, Martin Kleppmann. A base de arquitetura de dados e de sistemas distribuídos; o seu repertório de dados vai render muito aqui.</li>
+  <li><em>Fundamentals of Software Architecture</em>, Mark Richards e Neal Ford. Estilos de arquitetura, trade-offs e a comunicação de decisões.</li>
+  <li><em>System Design Interview</em> (volume 1), Alex Xu. Treino do formato de entrevista do Dia 14.</li>
+  <li><em>Designing Machine Learning Systems</em>, Chip Huyen. Ciclo de vida de ML em produção: dados, monitoramento, deriva.</li>
+  <li><em>Fundamentals of Data Engineering</em>, Joe Reis e Matt Housley. Pipelines, armazenamento e governança, com a visão de quem opera dados.</li>
+  <li><em>Hands-On Machine Learning with Scikit-Learn, Keras, and TensorFlow</em>, Aurélien Géron. Para a Fase 2 do plano de 12 meses.</li>
+  <li><em>Fluent Python</em>, Luciano Ramalho. Para subir o nível do Python além do intermediário.</li>
+  <li><em>Architecture Patterns with Python</em>, Harry Percival e Bob Gregory. Organização de código de aplicação em camadas testáveis.</li>
+  <li><em>Release It!</em>, Michael Nygard. Padrões de estabilidade (timeouts, circuit breakers, bulkheads) que você vai reencontrar em sistemas com LLM.</li>
+</ul>
+</section>
+
+<section class="secao" id="cursos">
+<h2>Cursos e vídeos</h2>
+<p>Sem links de propósito: procure pelo título exato. Prefira conteúdo da própria fonte (autor ou empresa) a resumos de terceiros.</p>
+<ul>
+  <li>Pesquise no YouTube: <em>Intro to Large Language Models</em>, Andrej Karpathy. Uma hora para consolidar o Dia 1.</li>
+  <li>Pesquise no YouTube: <em>Neural Networks: Zero to Hero</em>, Andrej Karpathy. Para quem quiser entender o que acontece por dentro (opcional e demorado).</li>
+  <li>Pesquise no YouTube: série de redes neurais do 3Blue1Brown (canal de matemática visual; o <a href="https://www.3blue1brown.com" target="_blank" rel="noopener">site</a> reúne as lições).</li>
+  <li>Pesquise no YouTube: StatQuest with Josh Starmer, para estatística e ML clássico explicados do zero.</li>
+  <li><a href="https://developers.google.com/machine-learning/crash-course" target="_blank" rel="noopener">Machine Learning Crash Course</a>, do Google: gratuito e prático, indicado para a Fase 2 do plano de 12 meses.</li>
+  <li>Pesquise: DeepLearning.AI, cursos curtos sobre aplicações com LLM, RAG e agentes.</li>
+  <li>Pesquise: Anthropic Academy, cursos sobre a API e sobre MCP, da própria Anthropic.</li>
+  <li>Pesquise: Hugging Face LLM Course, para transformers e o ecossistema de modelos abertos.</li>
+  <li><a href="https://missing.csail.mit.edu" target="_blank" rel="noopener">The Missing Semester of Your CS Education</a> (MIT): shell, Git e ferramentas, para quem vem de BI e quer ganhar fluência de terminal.</li>
+  <li><a href="https://www.exercism.org" target="_blank" rel="noopener">Exercism</a>, trilha de Python: exercícios curtos com revisão, para o diagnóstico e o reforço de Python.</li>
+</ul>
+</section>
+
+<section class="secao" id="ferramentas">
+<h2>Ferramentas</h2>
+<table>
+<thead><tr><th>Ferramenta</th><th>Para quê</th><th>Onde aprender</th></tr></thead>
+<tbody>
+<tr><td>uv</td><td>Ambientes e dependências Python</td><td><a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">docs.astral.sh/uv</a></td></tr>
+<tr><td>Git e GitHub Actions</td><td>Versionamento e CI (testes e portão de qualidade)</td><td><a href="https://github.com/features/actions" target="_blank" rel="noopener">GitHub Actions</a>; <a href="https://missing.csail.mit.edu" target="_blank" rel="noopener">Missing Semester</a> para Git</td></tr>
+<tr><td>Docker</td><td>Empacotar a aplicação em contêiner</td><td><a href="https://docs.docker.com" target="_blank" rel="noopener">docs.docker.com</a></td></tr>
+<tr><td>pytest</td><td>Testes, com dublês para o LLM e o BigQuery</td><td><a href="https://docs.pytest.org" target="_blank" rel="noopener">docs.pytest.org</a></td></tr>
+<tr><td>ruff</td><td>Lint e formatação de Python</td><td>Pesquise: ruff Astral documentation</td></tr>
+<tr><td>FastAPI e Pydantic</td><td>API e validação de dados</td><td><a href="https://fastapi.tiangolo.com" target="_blank" rel="noopener">FastAPI</a>, <a href="https://docs.pydantic.dev" target="_blank" rel="noopener">Pydantic</a></td></tr>
+<tr><td>BigQuery</td><td>Consultas ao dataset do projeto</td><td><a href="https://cloud.google.com/bigquery/docs" target="_blank" rel="noopener">cloud.google.com/bigquery/docs</a></td></tr>
+<tr><td>fastembed, rank-bm25, pgvector</td><td>Embeddings locais, busca por palavras e vetores em Postgres</td><td><a href="https://github.com/qdrant/fastembed" target="_blank" rel="noopener">fastembed</a>, <a href="https://github.com/pgvector/pgvector" target="_blank" rel="noopener">pgvector</a>; Pesquise: rank-bm25 PyPI</td></tr>
+<tr><td>scikit-learn e pandas</td><td>ML clássico e manipulação de séries</td><td><a href="https://scikit-learn.org/stable/" target="_blank" rel="noopener">scikit-learn</a>, <a href="https://pandas.pydata.org/docs/" target="_blank" rel="noopener">pandas</a></td></tr>
+<tr><td>Ragas</td><td>Métricas de avaliação de RAG (opcional)</td><td><a href="https://docs.ragas.io" target="_blank" rel="noopener">docs.ragas.io</a></td></tr>
+<tr><td>MCP Inspector</td><td>Testar interativamente um servidor MCP</td><td>Pesquise: MCP Inspector (no site do MCP, em ferramentas de desenvolvimento)</td></tr>
+<tr><td>Langfuse e OpenTelemetry</td><td>Tracing e observabilidade (o curso começa com tracing próprio em JSONL)</td><td><a href="https://langfuse.com/docs" target="_blank" rel="noopener">Langfuse</a>, <a href="https://opentelemetry.io/docs/" target="_blank" rel="noopener">OpenTelemetry</a></td></tr>
+<tr><td>Cloud Run e Secret Manager</td><td>Deploy e segredos</td><td><a href="https://cloud.google.com/run/docs" target="_blank" rel="noopener">Cloud Run</a>, <a href="https://cloud.google.com/secret-manager/docs" target="_blank" rel="noopener">Secret Manager</a></td></tr>
+<tr><td>Terraform</td><td>Infraestrutura como código (conceito no curso)</td><td>Pesquise: Terraform tutorials, HashiCorp</td></tr>
+<tr><td>C4 e ADRs</td><td>Documentar a arquitetura e as decisões</td><td><a href="https://c4model.com" target="_blank" rel="noopener">c4model.com</a>, <a href="https://adr.github.io" target="_blank" rel="noopener">adr.github.io</a></td></tr>
+</tbody>
+</table>
+</section>
+
+<section class="secao" id="comunidades">
+<h2>Comunidades e como acompanhar a área</h2>
+<h3>Onde acompanhar</h3>
+<ul>
+  <li><strong>Fontes primárias primeiro.</strong> Notas de versão e página de modelos da API que você usa; o blog de engenharia do provedor; o repositório do SDK (<a href="https://github.com/anthropics/anthropic-sdk-python" target="_blank" rel="noopener">anthropic-sdk-python</a>), onde o histórico de versões mostra o que mudou. Nesta área, a documentação costuma estar mais certa que qualquer vídeo de seis meses atrás.</li>
+  <li><strong>Blogs de quem constrói.</strong> Pesquise: Simon Willison's Weblog; Eugene Yan; Hamel Husain; blog de Chip Huyen. Todos publicam com números e código, não com promessas.</li>
+  <li><strong>Newsletters.</strong> Pesquise: The Batch (DeepLearning.AI); Import AI, Jack Clark. Uma ou duas bastam; mais que isso vira ruído.</li>
+  <li><strong>Podcast.</strong> Pesquise: Latent Space, para o dia a dia de quem constrói produtos com IA.</li>
+  <li><strong>Comunidades.</strong> Pesquise: Hugging Face (fóruns e blog); comunidade do MCP no GitHub (discussões do repositório); fóruns do OWASP GenAI Security Project; grupos de meetup de dados e IA na sua cidade, presenciais ou online.</li>
+  <li><strong>Regulação (UE).</strong> A <a href="https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai" target="_blank" rel="noopener">página da Comissão sobre o AI Act</a> e o <a href="https://artificialintelligenceact.eu" target="_blank" rel="noopener">artificialintelligenceact.eu</a>. Pesquise também: European AI Office e as diretrizes do EDPB sobre IA e proteção de dados. Datas e obrigações mudam: confirme na fonte oficial.</li>
+</ul>
+<h3>Uma rotina sustentável (cerca de 1 hora por semana)</h3>
+<ol>
+  <li>10 minutos: notas de versão das ferramentas que você usa de verdade (SDK, framework, nuvem).</li>
+  <li>20 minutos: um artigo técnico de uma fonte primária, anotando uma decisão que você mudaria no seu projeto.</li>
+  <li>20 minutos: testar algo pequeno e medir (um modelo novo no seu eval, um parâmetro, uma biblioteca) antes de acreditar.</li>
+  <li>10 minutos: atualizar a lista "para testar" e o diário. Se algo novo parece resolver tudo, pergunte qual é o número que o prova.</li>
+</ol>
+<aside class="callout aviso"><strong class="callout-titulo">Filtro contra o hype</strong>
+<p>Antes de adotar qualquer novidade, três perguntas: qual problema do meu projeto isso resolve, qual número vai mudar e como eu meço isso no meu eval. Sem as três respostas, é curiosidade, e curiosidade é ótima no fim de semana, não no meio de um projeto.</p></aside>
+</section>
+
+<section class="secao" id="mapa">
+<h2>Mapa recurso → dia</h2>
+<p>Quando um recurso aparece em vários dias, o primeiro é onde você o encontra pela primeira vez.</p>
+<table>
+<thead><tr><th>Recurso</th><th>Dias</th></tr></thead>
+<tbody>
+<tr><td>Visão geral dos modelos, preços, effort, adaptive thinking, contagem de tokens</td><td><a href="dia-01.html">Dia 1</a>, <a href="dia-11.html">Dia 11</a>, <a href="dia-13.html">Dia 13</a>, <a href="dia-14.html">Dia 14</a></td></tr>
+<tr><td>Chave de API e limite de gastos no Console</td><td><a href="dia-01.html">Dia 1</a>, <a href="dia-14.html">Dia 14</a></td></tr>
+<tr><td>uv e Docker</td><td><a href="dia-01.html">Dia 1</a>, <a href="dia-02.html">Dia 2</a>, <a href="dia-12.html">Dia 12</a></td></tr>
+<tr><td>FastAPI, Pydantic, pytest, saídas estruturadas</td><td><a href="dia-02.html">Dia 2</a>, <a href="dia-03.html">Dia 3</a></td></tr>
+<tr><td>Tool use e Writing tools for agents</td><td><a href="dia-03.html">Dia 3</a>, <a href="dia-08.html">Dia 8</a></td></tr>
+<tr><td>BigQuery (dry-run, bytes, INFORMATION_SCHEMA)</td><td><a href="dia-03.html">Dia 3</a>, <a href="dia-04.html">Dia 4</a>, <a href="dia-10.html">Dia 10</a></td></tr>
+<tr><td>Ragas e leituras sobre avaliação</td><td><a href="dia-04.html">Dia 4</a>, <a href="dia-06.html">Dia 6</a></td></tr>
+<tr><td>fastembed e pgvector</td><td><a href="dia-05.html">Dia 5</a>, <a href="dia-06.html">Dia 6</a></td></tr>
+<tr><td>Contextual retrieval, RRF, BM25</td><td><a href="dia-06.html">Dia 6</a></td></tr>
+<tr><td>scikit-learn, pandas, Machine Learning Crash Course</td><td><a href="dia-07.html">Dia 7</a>, <a href="dia-14.html">Dia 14</a></td></tr>
+<tr><td>Building effective agents</td><td><a href="dia-08.html">Dia 8</a>, <a href="dia-14.html">Dia 14</a></td></tr>
+<tr><td>MCP (especificação e SDK Python)</td><td><a href="dia-09.html">Dia 9</a></td></tr>
+<tr><td>OWASP Top 10 para LLM e GDPR</td><td><a href="dia-10.html">Dia 10</a>, <a href="dia-13.html">Dia 13</a></td></tr>
+<tr><td>Prompt caching, limites de taxa, Langfuse, OpenTelemetry, GitHub Actions</td><td><a href="dia-11.html">Dia 11</a></td></tr>
+<tr><td>Cloud Run, Secret Manager, Terraform, auto-hospedagem</td><td><a href="dia-12.html">Dia 12</a></td></tr>
+<tr><td>C4, ADRs, Architecture Framework, NIST AI RMF, AI Act</td><td><a href="dia-13.html">Dia 13</a>, <a href="dia-14.html">Dia 14</a></td></tr>
+<tr><td>Livros de arquitetura e system design, certificações</td><td><a href="dia-13.html">Dia 13</a>, <a href="dia-14.html">Dia 14</a></td></tr>
+<tr><td>Glossário do curso</td><td><a href="glossario.html">Glossário</a> (cada verbete aponta para o seu dia)</td></tr>
+</tbody>
+</table>
+</section>
+
+<nav class="navegacao-dia" id="nav-dia"></nav>
+</main>
+</div>
+</body>
+</html>
